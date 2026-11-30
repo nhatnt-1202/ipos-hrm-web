@@ -35,7 +35,7 @@ def pool() -> ConnectionPool:
 
 
 # cột bổ sung sau này (thêm bằng 'alter table ... add column if not exists' trong schema.sql); thiếu thì DB chưa nâng cấp
-REQUIRED_COLUMNS = [("configs", "requires_approval")]
+REQUIRED_COLUMNS = [("configs", "requires_approval"), ("configs", "allow_register_now"), ("configs", "allow_this_week")]
 
 
 def check(timeout: int = 8) -> dict:
@@ -143,6 +143,19 @@ def set_requires_approval(account_id: str, value: bool) -> None:
     q("""insert into configs (account_id, requires_approval) values (%s, %s)
          on conflict (account_id) do update set requires_approval=excluded.requires_approval, updated_at=now()""",
       (account_id, value), write=True)
+
+
+FEATURE_FLAGS = ("allow_register_now", "allow_this_week")
+
+
+def set_features(account_id: str, allow_register_now: bool, allow_this_week: bool) -> None:
+    """Bật/tắt tính năng tuỳ chọn. Tắt 'tuần hiện tại' thì đưa cấu hình về 'tuần kế tiếp' luôn."""
+    q("""insert into configs (account_id, allow_register_now, allow_this_week) values (%s, %s, %s)
+         on conflict (account_id) do update set
+           allow_register_now=excluded.allow_register_now, allow_this_week=excluded.allow_this_week,
+           target_week=case when excluded.allow_this_week then configs.target_week else 'next' end,
+           updated_at=now()""",
+      (account_id, allow_register_now, allow_this_week), write=True)
 
 
 def set_enabled(account_id: str, enabled: bool) -> None:

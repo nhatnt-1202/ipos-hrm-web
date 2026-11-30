@@ -116,6 +116,12 @@
     }
   }, true);
 
+  /* ---- công tắc trong form[data-autosubmit]: đổi là lưu ngay ---- */
+  document.addEventListener('change', function (e) {
+    var f = e.target.closest && e.target.closest('form[data-autosubmit]');
+    if (f && e.target.type === 'checkbox') f.requestSubmit ? f.requestSubmit() : f.submit();
+  });
+
   /* ---- hiển thị kết quả của thao tác vừa rồi (từ cookie flash) ---- */
   var f = document.getElementById('ipa-flash');
   if (f && f.dataset.msg) {

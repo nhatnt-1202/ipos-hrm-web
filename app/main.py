@@ -13,6 +13,7 @@ from . import db, diag, flash, formparse, overview, scheduler
 from .auth import make_session, current_account_id
 from .config import SESSION_COOKIE, TZ, PORT
 from .crypto import encrypt, decrypt
+from .db import FEATURE_FLAGS
 from .ipos import IposClient, IposError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -189,6 +190,8 @@ async def _save_from_form(request: Request, account_id: str):
 
     Trả (phản hồi_lỗi | None, giá_trị | None, chưa_kiểm_tra_cửa_hàng). Có lỗi thì phản hồi_lỗi là toast lỗi sẵn để trả về."""
     vals, err = formparse.parse_config(await request.form())
+    if vals and vals["target_week"] == "this" and not (db.get_config(account_id) or {}).get("allow_this_week"):
+        vals["target_week"] = "next"   # tính năng 'tuần hiện tại' đang tắt -> chỉ đăng ký tuần kế tiếp
     if err:
         return _back("err", err), None, False
     if not vals["store_id"]:
@@ -211,6 +214,9 @@ async def _save_from_form(request: Request, account_id: str):
         log.exception("lỗi ghi cấu hình vào DB")
         return _back("err", "Không lưu được cấu hình do lỗi máy chủ. Vui lòng thử lại."), None, False
     return None, vals, unverified
+
+
+NOW_DISABLED = "Tính năng Đăng ký ngay đang tắt. Bật trong Tài khoản → Tính năng."
 
 
 def _start_now(account_id: str) -> RedirectResponse:
@@ -289,6 +295,8 @@ async def register_now(request: Request):
     account_id = current_account_id(request)
     if not account_id:
         return RedirectResponse("/login", status_code=302)
+    if not (db.get_config(account_id) or {}).get("allow_register_now"):
+        return _back("err", NOW_DISABLED)   # kiểm tra TRƯỚC khi lưu: không lưu âm thầm khi tính năng tắt
     err, vals, _ = await _save_from_form(request, account_id)
     if err:
         return err
@@ -338,6 +346,8 @@ def run_now(request: Request):
     if not account_id:
         return RedirectResponse("/login", status_code=302)
     cfg = db.get_config(account_id) or {}
+    if not cfg.get("allow_register_now"):
+        return _back("err", NOW_DISABLED)
     if not cfg.get("store_id") or not cfg.get("items"):
         return _back("err", "Hãy chọn cửa hàng và ít nhất một ca, rồi bấm Đăng ký tự động hoặc Đăng ký ngay.")
     return _start_now(account_id)
@@ -368,6 +378,33 @@ def api_overview(request: Request, refresh: int = 0):
         _ov_cache.pop(k, None)
     _ov_cache[key] = (now_ts, data)
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/set-features")
+async def set_features(request: Request):
+    """Bật/tắt tính năng tuỳ chọn: Đăng ký ngay, Đăng ký cho tuần hiện tại (mặc định đều tắt)."""
+    account_id = current_account_id(request)
+    if not account_id:
+        return RedirectResponse("/login", status_code=302)
+    form = await request.form()
+    vals = {k: form.get(k) for k in FEATURE_FLAGS}
+    if any(v not in ("0", "1") for v in vals.values()):
+        return _back("err", "Giá trị cài đặt không hợp lệ.")
+    now_on, this_on = vals["allow_register_now"] == "1", vals["allow_this_week"] == "1"
+    try:
+        db.set_features(account_id, now_on, this_on)
+    except Exception:  # noqa: BLE001
+        log.exception("set-features: lỗi ghi DB")
+        return _back("err", "Không lưu được cài đặt do lỗi máy chủ. Vui lòng thử lại.")
+    for k in [k for k in _ov_cache if k[0] == account_id]:
+        _ov_cache.pop(k, None)
+    if (db.get_config(account_id) or {}).get("enabled"):   # tuần có thể đổi -> lập lịch lại
+        try:
+            scheduler.plan_account(account_id)
+        except Exception:  # noqa: BLE001
+            log.exception("set-features: lỗi lập lịch lại")
+    onoff = lambda b: "bật" if b else "tắt"  # noqa: E731
+    return _back("ok", f"Đã lưu: Đăng ký ngay {onoff(now_on)} · Tuần hiện tại {onoff(this_on)}.")
 
 
 @app.post("/set-approval")

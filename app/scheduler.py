@@ -105,6 +105,11 @@ def compute_open(store_cfg: dict, now: datetime, grace: int = 0) -> tuple[dateti
     return None, ""
 
 
+def effective_target_week(cfg: dict) -> str:
+    """'this' chỉ khi đã bật tính năng 'Đăng ký cho tuần hiện tại'; còn lại luôn là tuần kế tiếp."""
+    return "this" if cfg.get("target_week") == "this" and cfg.get("allow_this_week") else "next"
+
+
 def target_week_start(target_week: str, ref: date) -> date:
     """Thứ 2 của tuần sẽ đăng ký, tính từ ngày tham chiếu `ref`.
 
@@ -256,7 +261,7 @@ def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False) -> dict
 
     # Tuần mục tiêu phải tính TỪ THỜI ĐIỂM MỞ (sau khi chờ), không phải lúc job bắt đầu chờ:
     # vd mở 0h Thứ 2, job chạy 23:58 Chủ nhật -> "tuần kế tiếp" phải tính từ Thứ 2.
-    targets = target_dates(items, row["target_week"])
+    targets = target_dates(items, effective_target_week(row))
     if not targets:
         db.add_log(account_id, "info", "Không có ca nào trong lịch.")
         return row

@@ -230,8 +230,13 @@ class WeekPlan(unittest.TestCase):
         self.assertEqual((p["auto"]["start"], p["auto"]["end"]), ("2026-12-14", "2026-12-20"))   # tự động: tuần sau tuần mở
         self.assertEqual(p["auto"]["open"], self.OPEN)
 
+    def test_tuan_hien_tai_khi_tinh_nang_tat_thi_la_tuan_ke_tiep(self):
+        p = ov.week_plan({"target_week": "this"}, self.OPEN, self.NOW)              # allow_this_week mặc định tắt
+        self.assertEqual(p["target_week"], "next")
+        self.assertEqual(p["now"]["start"], "2026-12-07")
+
     def test_tuan_hien_tai(self):
-        p = ov.week_plan({"target_week": "this"}, self.OPEN, self.NOW)
+        p = ov.week_plan({"target_week": "this", "allow_this_week": True}, self.OPEN, self.NOW)
         self.assertEqual(p["now"], {"start": "2026-11-30", "end": "2026-12-06"})
         self.assertEqual(p["auto"]["start"], "2026-12-07")                              # tuần chứa ngày mở
 
@@ -319,13 +324,15 @@ class ApprovalMode(unittest.TestCase):
         cases = ((True, True, "Chờ duyệt"), (False, False, "Đã đăng ký"), (None, True, "Chờ duyệt"))
         for flag, want, label in cases:
             d = ov.build(Build.FakeClient(regs=[self.ROWS[0]]), {"store_id": "s1", "requires_approval": flag}, at(2026, 11, 30, 15))
-            self.assertEqual(d["settings"], {"requires_approval": want}, flag)
+            self.assertEqual(d["settings"]["requires_approval"], want, flag)
             self.assertEqual(d["registrations"]["items"][0]["status"]["label"], label, flag)
             self.assertEqual(d["slots"]["days"]["0"]["shifts"][0]["mine_status"]["label"], label, flag)
 
     def test_build_thieu_khoa_la_can_duyet(self):
         d = ov.build(Build.FakeClient(), {"store_id": "s1"}, at(2026, 11, 30, 15))
         self.assertTrue(d["settings"]["requires_approval"])
+        self.assertFalse(d["settings"]["allow_register_now"])                         # tính năng tuỳ chọn mặc định tắt
+        self.assertFalse(d["settings"]["allow_this_week"])
 
 
 class Endpoint(unittest.TestCase):

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, time as dtime
 
 from .config import TZ
 from .ipos import IposClient, IposError
-from .scheduler import compute_open, parse_open_dt, target_week_start
+from .scheduler import compute_open, effective_target_week, parse_open_dt, target_week_start
 
 log = logging.getLogger("overview")
 
@@ -173,7 +173,7 @@ def profile(me: dict, company: dict) -> dict:
 
 def week_plan(cfg: dict, next_open_iso: str | None, now: datetime) -> dict:
     """Tuần mà các ca đã chọn sẽ được đăng ký: khi 'Đăng ký ngay' và khi tự động chạy (lúc mở đăng ký kế tiếp)."""
-    tw = "this" if cfg.get("target_week") == "this" else "next"
+    tw = effective_target_week(cfg)
 
     def span(ref: date) -> dict:
         start = target_week_start(tw, ref)
@@ -220,5 +220,7 @@ def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
     return {"generated_at": _iso(now), "profile": profile(me, company), "window": win, "slots": slots,
             "week_plan": week_plan(cfg, win.get("next_open"), now),
             "registrations": registrations(reg_rows, requires_approval), "notifications": notifications(notif_rows),
-            "settings": {"requires_approval": requires_approval},
+            "settings": {"requires_approval": requires_approval,
+                         "allow_register_now": bool(cfg.get("allow_register_now")),
+                         "allow_this_week": bool(cfg.get("allow_this_week"))},
             "errors": errors}

@@ -144,6 +144,18 @@ class AutoRegister(Base):
 
 
 class RegisterNow(Base):
+    def setUp(self):
+        super().setUp()
+        self.db.get_config.return_value = {**self.db.get_config.return_value, "allow_register_now": True}
+
+    def test_tinh_nang_tat_thi_tu_choi_va_khong_luu(self):
+        self.db.get_config.return_value = {"enabled": False, "store_id": "s1", "items": [{"x": 1}]}   # mặc định: tắt
+        f = self.result("/register-now")
+        self.assertEqual(f["t"], "err")
+        self.assertIn("Đăng ký ngay đang tắt", f["m"])
+        self.db.save_config.assert_not_called()
+        self.sch.sched.return_value.add_job.assert_not_called()
+
     def test_dang_ky_ngay_khong_can_bat_tu_dong(self):
         f = self.result("/register-now")
         self.assertEqual((f["t"], f["after"]), ("run", 41))                       # mốc nhật ký để trang theo dõi kết quả
@@ -169,17 +181,27 @@ class RegisterNow(Base):
 
 
 class RunNowSaved(Base):
+    def setUp(self):
+        super().setUp()
+        self.db.get_config.return_value = {**self.db.get_config.return_value, "allow_register_now": True}
+
+    def test_tinh_nang_tat_thi_tu_choi(self):
+        self.db.get_config.return_value = {"enabled": True, "store_id": "s1", "items": [{"x": 1}]}
+        self.assertEqual(self.result("/run-now", {})["t"], "err")
+        self.sch.sched.return_value.add_job.assert_not_called()
+
     def test_dang_ky_ca_da_luu(self):
         f = self.result("/run-now", {})
         self.assertEqual(f["t"], "run")
         self.sch.sched.return_value.add_job.assert_called_once()
 
     def test_chua_co_ca_da_luu(self):
-        self.db.get_config.return_value = {"enabled": True, "store_id": "s1", "items": []}
+        self.db.get_config.return_value = {"enabled": True, "store_id": "s1", "items": [], "allow_register_now": True}
         self.assertEqual(self.result("/run-now", {})["t"], "err")
 
     def test_khong_con_doi_bat_tu_dong(self):
-        self.db.get_config.return_value = {"enabled": False, "store_id": "s1", "items": [{"weekday": 0, "shift_id": "a"}]}
+        self.db.get_config.return_value = {"enabled": False, "store_id": "s1", "items": [{"weekday": 0, "shift_id": "a"}],
+                                           "allow_register_now": True}
         self.assertEqual(self.result("/run-now", {})["t"], "run")
 
 
@@ -216,6 +238,48 @@ class Toggle(Base):
     def test_bat_nhung_chua_co_gio_mo(self):
         self.sch.next_fire_time.return_value = None
         self.assertEqual(self.result("/toggle", {})["t"], "warn")
+
+
+class ThisWeekGate(Base):
+    def saved_week(self):
+        return self.db.save_config.call_args.args[3]
+
+    def test_tat_tuan_hien_tai_thi_luon_luu_tuan_ke_tiep(self):
+        self.result("/auto-register", {**FORM_OK, "target_week": "this"})
+        self.assertEqual(self.saved_week(), "next")
+
+    def test_bat_tuan_hien_tai_thi_luu_dung_lua_chon(self):
+        self.db.get_config.return_value = {**self.db.get_config.return_value, "allow_this_week": True}
+        self.result("/auto-register", {**FORM_OK, "target_week": "this"})
+        self.assertEqual(self.saved_week(), "this")
+
+
+class SetFeatures(Base):
+    def test_bat_ca_hai(self):
+        f = self.result("/set-features", {"allow_register_now": ["0", "1"], "allow_this_week": ["0", "1"]})   # ô ẩn 0 + công tắc 1
+        self.assertEqual(f["t"], "ok")
+        self.db.set_features.assert_called_once_with(ACC, True, True)
+        self.assertIn("Đăng ký ngay bật", f["m"])
+
+    def test_tat_ca_hai(self):
+        f = self.result("/set-features", {"allow_register_now": "0", "allow_this_week": "0"})
+        self.db.set_features.assert_called_once_with(ACC, False, False)
+        self.assertIn("Tuần hiện tại tắt", f["m"])
+
+    def test_gia_tri_sai_hoac_thieu(self):
+        for data in ({}, {"allow_register_now": "1"}, {"allow_register_now": "x", "allow_this_week": "0"}):
+            self.db.set_features.reset_mock()
+            self.assertEqual(self.result("/set-features", data)["t"], "err", data)
+            self.db.set_features.assert_not_called()
+
+    def test_dang_bat_tu_dong_thi_lap_lich_lai(self):
+        self.db.get_config.return_value = {"enabled": True}
+        self.result("/set-features", {"allow_register_now": "0", "allow_this_week": "0"})
+        self.sch.plan_account.assert_called_once_with(ACC)
+
+    def test_loi_db(self):
+        self.db.set_features.side_effect = RuntimeError("boom")
+        self.assertEqual(self.result("/set-features", {"allow_register_now": "0", "allow_this_week": "0"})["t"], "err")
 
 
 class SetApproval(Base):
@@ -259,7 +323,7 @@ class SetApproval(Base):
 class Auth(unittest.TestCase):
     def test_chua_dang_nhap_thi_ve_trang_dang_nhap(self):
         c = TestClient(app, follow_redirects=False)
-        for path in ("/save-config", "/auto-register", "/register-now", "/run-now", "/toggle", "/set-approval"):
+        for path in ("/save-config", "/auto-register", "/register-now", "/run-now", "/toggle", "/set-approval", "/set-features"):
             r = c.post(path, data=FORM_OK)
             self.assertEqual((r.status_code, r.headers["location"]), (302, "/login"), path)
 

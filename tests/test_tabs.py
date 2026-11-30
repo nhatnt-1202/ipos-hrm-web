@@ -128,8 +128,30 @@ class PageStructure(Base):
         self.assertNotRegex(home, r">\s*Đăng ký ngay\s*<", "thẻ 'Đăng ký ngay' ở Tổng quan đã bỏ")
         self.assertIn(">Chỉnh sửa<", home, "liên kết 'Chỉnh sửa' của khối Ca đã chọn trong tuần vẫn còn")
 
-    def test_dang_ky_ngay_van_con_o_tab_dang_ky_ca(self):
+    def test_mac_dinh_an_dang_ky_ngay_va_tuan_hien_tai(self):
         h = self.render()
+        for gone in ('id="now-open"', 'id="now-sheet"', 'formaction="/register-now"', 'value="this"'):
+            self.assertNotIn(gone, h, gone)
+        self.assertIn('<input type="hidden" name="target_week" value="next">', h)
+        self.assertIn('formaction="/auto-register"', h)                            # đăng ký tự động luôn còn
+
+    def test_cong_tac_tinh_nang(self):
+        h = self.render()
+        self.assertIn('action="/set-features"', h)
+        for key in ("allow_register_now", "allow_this_week"):
+            self.assertIn(f'<input type="hidden" name="{key}" value="0">', h)
+            self.assertRegex(h, rf'<input type="checkbox" name="{key}" value="1" class="sr-only" >')   # tắt = không checked
+
+    def test_bat_tuan_hien_tai_thi_hien_lua_chon_tuan(self):
+        h = self.page(allow_this_week=True, target_week="this")
+        self.assertRegex(h, r'name="target_week" value="this" class="sr-only" checked')
+
+    def test_tuan_luu_la_this_nhung_tinh_nang_tat_thi_hien_tuan_ke_tiep(self):
+        h = self.page(target_week="this")
+        self.assertNotIn("Tuần hiện tại", re.sub(r"<script.*?</script>", "", h, flags=re.S).split('id="feat-h"')[0])
+
+    def test_dang_ky_ngay_van_con_o_tab_dang_ky_ca(self):
+        h = self.page(allow_register_now=True)
         self.assertIn('id="now-open"', h)
         self.assertIn('formaction="/register-now"', h)
         self.assertIn('formaction="/auto-register"', h)

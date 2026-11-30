@@ -273,6 +273,15 @@ thêm cột mới (vd `configs.requires_approval`). `/readyz` báo chưa sẵn s
 dải chọn thứ, mỗi ngày một thẻ liệt kê ca kèm trạng thái. Mặc định mở tuần này (nếu có ca), không thì tuần có ca sớm nhất
 từ hôm nay. Lịch được dựng từ các ca đã đăng ký; iPOS chưa trả "lịch chính thức" riêng cho tài khoản nên chưa dùng nguồn đó.
 
+**Tính năng tuỳ chọn (Tài khoản → Tính năng), mặc định TẮT.** Để tập trung cho đăng ký tự động tuần kế tiếp:
+
+| Công tắc | Tắt (mặc định) | Bật |
+|----------|----------------|-----|
+| **Đăng ký ngay** | ẩn nút "Đăng ký ngay"; server từ chối `/register-now`, `/run-now` | hiện nút, đăng ký các ca đang chọn ngay |
+| **Đăng ký cho tuần hiện tại** | ẩn lựa chọn tuần, luôn đăng ký **tuần kế tiếp** (cấu hình cũ "tuần hiện tại" cũng tính là tuần kế tiếp) | hiện lựa chọn "Tuần hiện tại / Tuần kế tiếp" |
+
+Bấm công tắc là lưu ngay. Tắt "tuần hiện tại" thì cấu hình tự về tuần kế tiếp và lịch tự động được đặt lại.
+
 **Duyệt ca (Tài khoản → Duyệt ca).** Cài đặt theo nghiệp vụ của quán, điều khiển cách hiển thị ở Lịch ca, khối "Ca đã đăng ký"
 và nhãn trên từng ca:
 

@@ -28,6 +28,10 @@ create table if not exists configs (
 -- Quán có cần quản lý duyệt ca không? true: ca "Chờ duyệt" chưa chắc chắn; false: đăng ký xong là có ca.
 alter table configs add column if not exists requires_approval boolean not null default true;
 
+-- Tính năng tuỳ chọn, MẶC ĐỊNH TẮT (tập trung vào đăng ký tự động cho tuần kế tiếp):
+alter table configs add column if not exists allow_register_now boolean not null default false;   -- nút "Đăng ký ngay"
+alter table configs add column if not exists allow_this_week boolean not null default false;      -- đăng ký cho "Tuần hiện tại"
+
 create table if not exists run_logs (
   id          bigserial primary key,
   account_id  uuid references accounts(id) on delete cascade,

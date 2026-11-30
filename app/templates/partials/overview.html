@@ -274,7 +274,7 @@
     if (!wp || !title || !title.parentNode) return;
     var lines = [];
     if (wp.auto) lines.push('Khi tự động chạy (mở đăng ký ' + fmtDT(wp.auto.open) + '): tuần ' + fmtDate(wp.auto.start) + ' – ' + fmtDate(wp.auto.end));
-    lines.push('Khi bấm Đăng ký ngay: tuần ' + fmtDate(wp.now.start) + ' – ' + fmtDate(wp.now.end));
+    if (d.settings && d.settings.allow_register_now) lines.push('Khi bấm Đăng ký ngay: tuần ' + fmtDate(wp.now.start) + ' – ' + fmtDate(wp.now.end));
     var note = h('div', 'mb-2 space-y-0.5', lines.map(function (t) { return h('p', 't-caption', [t]); }));
     note.id = 'ov-week-note'; note.setAttribute('data-injected', '1');
     title.parentNode.insertAdjacentElement('afterend', note);

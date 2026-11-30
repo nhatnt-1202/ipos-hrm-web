@@ -6,6 +6,9 @@
 {% set store_name = (stores | selectattr("id", "equalto", cfg.store_id) | map(attribute="store_name") | first) if cfg.store_id else None %}
 {% set store_name = store_name or cfg.store_name %}
 {% set picked_total = selected|length %}
+{% set allow_now = cfg.allow_register_now is defined and cfg.allow_register_now %}
+{% set allow_this = cfg.allow_this_week is defined and cfg.allow_this_week %}
+{% set eff_week = 'this' if (allow_this and cfg.target_week == 'this') else 'next' %}
 {% set needs_ok = cfg.requires_approval is none or cfg.requires_approval is not defined or cfg.requires_approval %}
 {% set has_err = logs[:5] | selectattr("status", "equalto", "error") | list | length > 0 %}
 {% set tc = {'ok':'badge-ok','error':'badge-err','info':'badge-info'} %}
@@ -56,6 +59,9 @@
   .js[data-tab="schedule"] [data-nav="schedule"] .nav-label, .js[data-tab="notifications"] [data-nav="notifications"] .nav-label,
   .js[data-tab="account"] [data-nav="account"] .nav-label { @apply font-semibold; }
   .seg-btn { @apply flex h-12 cursor-pointer items-center justify-center rounded-lg px-2 text-center text-sub text-slate-600 transition-colors aria-pressed:bg-white aria-pressed:text-brand-700 aria-pressed:shadow-card focus-visible:ring-2 focus-visible:ring-brand-500 dark:text-slate-300 dark:aria-pressed:bg-ink-700 dark:aria-pressed:text-white sm:h-10; }
+  .switch { @apply relative inline-flex h-7 w-12 flex-none cursor-pointer items-center rounded-full bg-slate-300 transition-colors has-[:checked]:bg-brand-500 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:bg-ink-700; }
+  .switch .knob { @apply absolute left-1 h-5 w-5 rounded-full bg-white shadow transition-transform; }
+  .switch:has(:checked) .knob { @apply translate-x-5; }
   .row-link { @apply flex min-h-[3rem] items-center justify-between gap-3 text-sub; }
   .shift-row { @apply flex min-h-[3.5rem] cursor-pointer select-none items-center gap-3 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 transition-colors active:bg-slate-50 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:border-ink-700 dark:bg-ink-850 dark:has-[:checked]:border-brand-400 dark:has-[:checked]:bg-brand-500/15; }
   .seg { @apply flex h-12 cursor-pointer items-center justify-center rounded-lg text-sub text-slate-600 transition-colors has-[:checked]:bg-white has-[:checked]:text-brand-700 has-[:checked]:shadow-card has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:text-slate-300 dark:has-[:checked]:bg-ink-700 dark:has-[:checked]:text-white sm:h-10; }
@@ -123,7 +129,7 @@
         {% endif %}
         <p class="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-caption text-brand-100">
           <span>{{ store_name or "Chưa chọn cửa hàng" }}</span><span aria-hidden="true">·</span>
-          <span>{{ "Tuần hiện tại" if cfg.target_week == 'this' else "Tuần kế tiếp" }}</span><span aria-hidden="true">·</span>
+          <span>{{ "Tuần hiện tại" if eff_week == 'this' else "Tuần kế tiếp" }}</span><span aria-hidden="true">·</span>
           <span>{{ picked_total }} ca</span>
         </p>
         <form method="post" action="/toggle" class="mt-4" data-busy>
@@ -182,13 +188,18 @@
               {% for s in stores %}<option value="{{ s.id }}" {% if cfg.store_id == s.id %}selected{% endif %}>{{ s.store_name }}</option>{% endfor %}
             </select>
           </div>
+          {% if allow_this %}
           <fieldset>
             <legend class="t-label mb-1.5">Đăng ký cho</legend>
             <div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-ink-800">
-              <label class="seg"><input type="radio" name="target_week" value="this" class="sr-only" {% if cfg.target_week == 'this' %}checked{% endif %}>Tuần hiện tại</label>
-              <label class="seg"><input type="radio" name="target_week" value="next" class="sr-only" {% if cfg.target_week != 'this' %}checked{% endif %}>Tuần kế tiếp</label>
+              <label class="seg"><input type="radio" name="target_week" value="this" class="sr-only" {% if eff_week == 'this' %}checked{% endif %}>Tuần hiện tại</label>
+              <label class="seg"><input type="radio" name="target_week" value="next" class="sr-only" {% if eff_week != 'this' %}checked{% endif %}>Tuần kế tiếp</label>
             </div>
           </fieldset>
+          {% else %}
+          <input type="hidden" name="target_week" value="next">
+          <p class="t-caption">Đăng ký cho <strong class="font-medium">tuần kế tiếp</strong>.</p>
+          {% endif %}
         </section>
 
         <section aria-labelledby="shifts-h">
@@ -196,7 +207,7 @@
             <h2 id="shifts-h" class="t-section">Chọn ca theo thứ</h2>
             <span class="t-meta" aria-live="polite"><span id="picked-total">{{ picked_total }}</span> ca đã chọn</span>
           </div>
-          <p class="t-caption mb-3"><strong class="font-medium">Đăng ký tự động</strong>: hệ thống tự đăng ký đúng giờ mở của iPOS. <strong class="font-medium">Đăng ký ngay</strong>: đăng ký các ca đã chọn lên iPOS ngay bây giờ.</p>
+          <p class="t-caption mb-3"><strong class="font-medium">Đăng ký tự động</strong>: hệ thống tự đăng ký đúng giờ mở của iPOS.{% if allow_now %} <strong class="font-medium">Đăng ký ngay</strong>: đăng ký các ca đã chọn lên iPOS ngay bây giờ.{% endif %}</p>
 
           <!-- Dải chọn thứ (mobile) -->
           <div id="day-strip" class="card mb-3 flex gap-1 p-1 lg:hidden" role="group" aria-label="Chọn thứ">
@@ -244,7 +255,7 @@
       <!-- Thanh hành động cố định, nằm trên thanh điều hướng -->
       <div class="fixed inset-x-0 z-20 border-t divider bg-white/95 px-4 py-3 backdrop-blur dark:bg-ink-900/95 lg:static lg:mt-5 lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:backdrop-blur-none" style="bottom: calc(4rem + env(safe-area-inset-bottom))" data-save-bar>
         <div class="mx-auto flex max-w-3xl gap-3 lg:max-w-none lg:justify-end">
-          <button type="button" id="now-open" class="btn-secondary flex-none">{{ ico("play", "h-4 w-4") }}Đăng ký ngay</button>
+          {% if allow_now %}<button type="button" id="now-open" class="btn-secondary flex-none">{{ ico("play", "h-4 w-4") }}Đăng ký ngay</button>{% endif %}
           <button type="submit" formaction="/auto-register" class="btn-primary flex-1 lg:flex-none lg:px-8">{{ "Cập nhật tự động" if cfg.enabled else "Đăng ký tự động" }}</button>
         </div>
       </div>
@@ -263,6 +274,7 @@
         </div>
       </dialog>
 
+      {% if allow_now %}
       <!-- Bottom sheet: xác nhận Đăng ký ngay (nút gửi thuộc form nên đăng ký đúng các ca đang chọn) -->
       <dialog id="now-sheet" class="sheet" aria-labelledby="now-h">
         <div class="space-y-4 px-5 pb-5 pt-4">
@@ -276,6 +288,7 @@
           </div>
         </div>
       </dialog>
+      {% endif %}
     </form>
 
     <!-- ===================== LỊCH LÀM VIỆC (nội dung do partials/overview.html điền) ===================== -->
@@ -302,7 +315,7 @@
         <h2 id="work-h" class="t-section mb-2">Thông tin đăng ký</h2>
         <dl class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden text-body">
           <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Cửa hàng</dt><dd class="min-w-0 text-right text-slate-900 dark:text-slate-100">{{ store_name or "Chưa chọn" }}</dd></div>
-          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Đăng ký cho</dt><dd class="text-slate-900 dark:text-slate-100">{{ "Tuần hiện tại" if cfg.target_week == 'this' else "Tuần kế tiếp" }}</dd></div>
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Đăng ký cho</dt><dd class="text-slate-900 dark:text-slate-100">{{ "Tuần hiện tại" if eff_week == 'this' else "Tuần kế tiếp" }}</dd></div>
           <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Số ca đã chọn</dt><dd class="text-slate-900 dark:text-slate-100">{{ picked_total }}</dd></div>
           <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Tự động</dt><dd>{% if cfg.enabled %}<span class="badge-ok">Đang bật</span>{% else %}<span class="badge-off">Đang tắt</span>{% endif %}</dd></div>
         </dl>
@@ -315,6 +328,23 @@
           <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Thử lại trong</dt><dd class="tabular-nums text-slate-900 dark:text-slate-100">{{ cfg.retry_window_seconds or 120 }} giây</dd></div>
           <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Nhịp thử lại</dt><dd class="tabular-nums text-slate-900 dark:text-slate-100">{{ cfg.retry_interval_ms or 400 }} ms</dd></div>
         </dl>
+      </section>
+
+      <section aria-labelledby="feat-h">
+        <h2 id="feat-h" class="t-section mb-2">Tính năng</h2>
+        <form method="post" action="/set-features" data-autosubmit data-busy class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden">
+          {% for key, title, desc, on in [
+               ("allow_register_now", "Đăng ký ngay", "Hiện nút đăng ký các ca đã chọn lên iPOS ngay, không chờ giờ mở.", allow_now),
+               ("allow_this_week", "Đăng ký cho tuần hiện tại", "Cho chọn đăng ký tuần hiện tại. Tắt thì chỉ đăng ký tuần kế tiếp.", allow_this)] %}
+          <label class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5">
+            <span class="min-w-0"><span class="block text-sub text-slate-900 dark:text-slate-100">{{ title }}</span><span class="t-caption block">{{ desc }}</span></span>
+            <input type="hidden" name="{{ key }}" value="0">
+            <span class="switch"><input type="checkbox" name="{{ key }}" value="1" class="sr-only" {% if on %}checked{% endif %}><span class="knob"></span></span>
+          </label>
+          {% endfor %}
+          <noscript><div class="px-4 py-3"><button class="btn-secondary w-full">Lưu</button></div></noscript>
+        </form>
+        <p class="t-caption mt-2">Mặc định tắt để tập trung vào đăng ký tự động cho tuần kế tiếp.</p>
       </section>
 
       <section aria-labelledby="appr-h">
