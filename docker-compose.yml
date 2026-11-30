@@ -1,0 +1,38 @@
+# Chạy toàn bộ (web + Postgres) bằng 1 lệnh:  docker compose up -d --build
+# Cần file .env cùng thư mục (xem .env.example).
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ipos
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ipos
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # schema.sql tự chạy lần đầu khi DB còn trống
+      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ipos -d ipos"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ipos:${DB_PASSWORD}@db:5432/ipos
+      APP_SECRET: ${APP_SECRET}
+      FERNET_KEY: ${FERNET_KEY}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      PORT: "8000"
+    ports:
+      - "80:8000"          # truy cập qua http://<IP>  (đổi 80 -> cổng khác nếu cần)
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
