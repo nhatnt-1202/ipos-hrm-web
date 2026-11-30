@@ -235,11 +235,15 @@ rồi chạy `schema.sql` trong SQL Editor. Không cần sửa code.
 > **không cần chạy tay**. Chỉ cần `DATABASE_URL` trỏ tới một Postgres rỗng là đủ.
 > (Muốn tạo thủ công vẫn được: `psql "$DATABASE_URL" -f schema.sql`.)
 
+Mỗi lần khởi động app chạy lại `schema.sql` (viết để chạy lại an toàn) nên **DB đã có cũng tự được nâng cấp** khi
+thêm cột mới (vd `configs.requires_approval`). `/readyz` báo chưa sẵn sàng nếu thiếu cột.
+
 3 bảng:
 
 - **`accounts`** — 1 dòng / tài khoản iPOS: `hrm_username`, `hrm_password_enc` (đã mã hoá),
   `employee_id`, `company_id`, `full_name`, `last_login_at`.
 - **`configs`** — 1 dòng / tài khoản: `store_id`, `store_name`, `target_week` (`this`/`next`),
+  `requires_approval` (quán cần quản lý duyệt ca, mặc định `true`),
   `items` (JSONB: `[{weekday, shift_id, shift_name}]`, weekday 0=T2…6=CN), `enabled`,
   `lead_seconds`, `retry_window_seconds`, `retry_interval_ms`.
 - **`run_logs`** — nhật ký: `run_at`, `status` (`ok`/`error`/`info`), `message`, `target_date`, `shift_id`.
@@ -263,6 +267,20 @@ rồi chạy `schema.sql` trong SQL Editor. Không cần sửa code.
 4. (Tuỳ chọn) **Tuỳ chọn canh giờ**: đăng nhập trước bao nhiêu giây, thử lại trong bao lâu, nhịp thử lại.
 5. Tắt tự động ở nút **Tắt tự động** trên tab Tổng quan. Ở đó cũng có **Đăng ký ngay** cho các ca đã lưu.
 6. Theo dõi chi tiết ở tab **Nhật ký**.
+
+**Lịch làm việc (tab Lịch ca).** Xem các ca bạn đã đăng ký theo tuần, bố cục giống tab Đăng ký ca: nút ‹ › chuyển tuần,
+dải chọn thứ, mỗi ngày một thẻ liệt kê ca kèm trạng thái. Mặc định mở tuần này (nếu có ca), không thì tuần có ca sớm nhất
+từ hôm nay. Lịch được dựng từ các ca đã đăng ký; iPOS chưa trả "lịch chính thức" riêng cho tài khoản nên chưa dùng nguồn đó.
+
+**Duyệt ca (Tài khoản → Duyệt ca).** Cài đặt theo nghiệp vụ của quán, điều khiển cách hiển thị ở Lịch ca, khối "Ca đã đăng ký"
+và nhãn trên từng ca:
+
+| Cài đặt | Ca vừa đăng ký | Ca được quản lý duyệt | Ý nghĩa |
+|---------|----------------|------------------------|---------|
+| **Cần duyệt** (mặc định) | Chờ duyệt | Đã duyệt | ca chỉ chắc chắn khi "Đã duyệt" |
+| **Không cần duyệt** | Đã đăng ký | Đã đăng ký | đăng ký xong là có ca |
+
+"Từ chối"/"Đã huỷ" luôn giữ nguyên ở cả hai chế độ. Cài đặt này chỉ đổi cách hiển thị, không đổi dữ liệu trên iPOS.
 
 **Toast phản hồi.** Mọi thao tác đều báo kết quả thật, không phải chữ cố định: màu xanh là thành công,
 vàng là làm được một phần, đỏ là thất bại kèm lý do (ví dụ chưa chọn ca, cửa hàng không thuộc nơi làm việc,

@@ -182,8 +182,9 @@ class Build(unittest.TestCase):
     class FakeClient:
         employee_id = ME
 
-        def __init__(self, fail=()):
+        def __init__(self, fail=(), regs=()):
             self.fail = set(fail)
+            self.regs = list(regs)
 
         def _maybe(self, name, value):
             if name in self.fail:
@@ -193,7 +194,7 @@ class Build(unittest.TestCase):
         def me(self): return self._maybe("me", {"account_info": {"first_name": "A"}, "employee_info": {"role_id": "STAFF"}})
         def company(self): return {"name": "Cty"}
         def notifications(self): return self._maybe("notifications", [])
-        def registered(self): return self._maybe("registered", [])
+        def registered(self): return self._maybe("registered", self.regs)
         def store_config(self, store_id): return STORE_MON
         def register_config_by_day(self, d): return self._maybe("slots", {"results": [shift_item(regs=[person(ME)])]})
 
@@ -268,6 +269,63 @@ class WeekPlan(unittest.TestCase):
         d = ov.build(Build.FakeClient(), {"store_id": "s1", "target_week": "next"}, self.NOW)
         self.assertEqual(d["week_plan"]["now"]["start"], "2026-12-07")
         self.assertEqual(d["week_plan"]["auto"]["start"], "2026-12-14")
+
+
+class ApprovalMode(unittest.TestCase):
+    """Cài đặt 'quán cần duyệt ca': điều khiển hai trạng thái của lịch làm việc."""
+
+    def test_can_duyet_giu_nguyen_trang_thai_cua_ipos(self):
+        for raw, label, tone in (("PENDING", "Chờ duyệt", "info"), ("APPROVED", "Đã duyệt", "ok"),
+                                 ("REJECTED", "Từ chối", "err"), ("CANCELLED", "Đã huỷ", "off")):
+            st = ov._status(raw, True)
+            self.assertEqual((st["label"], st["tone"], st["code"]), (label, tone, raw))
+
+    def test_khong_can_duyet_dang_ky_xong_la_co_ca(self):
+        for raw in ("PENDING", "APPROVED"):
+            st = ov._status(raw, False)
+            self.assertEqual((st["label"], st["tone"]), ("Đã đăng ký", "ok"), raw)
+            self.assertEqual(st["code"], raw)                                         # mã gốc giữ nguyên
+
+    def test_khong_can_duyet_van_giu_tu_choi_va_huy(self):
+        self.assertEqual(ov._status("REJECTED", False)["label"], "Từ chối")
+        self.assertEqual(ov._status("CANCELLED", False)["label"], "Đã huỷ")
+
+    def test_mac_dinh_la_can_duyet(self):
+        self.assertEqual(ov._status("PENDING")["label"], "Chờ duyệt")
+
+    def test_trang_thai_la_van_hien_ten_goc_o_ca_hai_che_do(self):
+        for needs in (True, False):
+            self.assertEqual(ov._status("SOMETHING_NEW", needs)["label"], "Something_New")
+
+    ROWS = [{"date": "2026-12-07", "status": "PENDING", "shift_data": {"name": "Ca A", "time_start": "08:00", "time_end": "12:00"}},
+            {"date": "2026-12-08", "status": "APPROVED", "shift_data": {"name": "Ca B", "time_start": "08:00", "time_end": "12:00"}},
+            {"date": "2026-12-09", "status": "REJECTED", "shift_data": {"name": "Ca C", "time_start": "08:00", "time_end": "12:00"}}]
+
+    def test_registrations_theo_che_do(self):
+        need = [i["status"]["label"] for i in ov.registrations(self.ROWS, True)["items"]]
+        free = [i["status"]["label"] for i in ov.registrations(self.ROWS, False)["items"]]
+        self.assertEqual(need, ["Chờ duyệt", "Đã duyệt", "Từ chối"])
+        self.assertEqual(free, ["Đã đăng ký", "Đã đăng ký", "Từ chối"])
+
+    def test_dem_theo_ma_goc_khong_doi(self):
+        self.assertEqual(ov.registrations(self.ROWS, False)["counts"], {"PENDING": 1, "APPROVED": 1, "REJECTED": 1})
+
+    def test_ca_cua_minh_theo_che_do(self):
+        day = {"results": [shift_item(regs=[person(ME)])]}
+        self.assertEqual(ov.slots_from_day(day, ME, True)[0]["mine_status"]["label"], "Chờ duyệt")
+        self.assertEqual(ov.slots_from_day(day, ME, False)[0]["mine_status"]["label"], "Đã đăng ký")
+
+    def test_build_doc_cai_dat_tu_cau_hinh(self):
+        cases = ((True, True, "Chờ duyệt"), (False, False, "Đã đăng ký"), (None, True, "Chờ duyệt"))
+        for flag, want, label in cases:
+            d = ov.build(Build.FakeClient(regs=[self.ROWS[0]]), {"store_id": "s1", "requires_approval": flag}, at(2026, 11, 30, 15))
+            self.assertEqual(d["settings"], {"requires_approval": want}, flag)
+            self.assertEqual(d["registrations"]["items"][0]["status"]["label"], label, flag)
+            self.assertEqual(d["slots"]["days"]["0"]["shifts"][0]["mine_status"]["label"], label, flag)
+
+    def test_build_thieu_khoa_la_can_duyet(self):
+        d = ov.build(Build.FakeClient(), {"store_id": "s1"}, at(2026, 11, 30, 15))
+        self.assertTrue(d["settings"]["requires_approval"])
 
 
 class Endpoint(unittest.TestCase):

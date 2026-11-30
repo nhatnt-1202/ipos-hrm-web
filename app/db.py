@@ -34,6 +34,10 @@ def pool() -> ConnectionPool:
     return _pool
 
 
+# cột bổ sung sau này (thêm bằng 'alter table ... add column if not exists' trong schema.sql); thiếu thì DB chưa nâng cấp
+REQUIRED_COLUMNS = [("configs", "requires_approval")]
+
+
 def check(timeout: int = 8) -> dict:
     """Kiểm tra DB bằng kết nối riêng, có timeout ngắn (không dùng pool)."""
     out = {"configured": bool(DATABASE_URL), "connect": False, "schema": False, "error": None}
@@ -50,6 +54,13 @@ def check(timeout: int = 8) -> dict:
             out["schema"] = (n == 3)
             if not out["schema"]:
                 out["error"] = f"mới có {n}/3 bảng (accounts, configs, run_logs)"
+            else:
+                missing = [c for c in REQUIRED_COLUMNS if conn.execute(
+                    "select 1 from information_schema.columns where table_schema='public' and table_name=%s and column_name=%s",
+                    c).fetchone() is None]
+                if missing:
+                    out["schema"] = False
+                    out["error"] = "thiếu cột: " + ", ".join(f"{t}.{c}" for t, c in missing)
     except Exception as e:  # noqa: BLE001
         out["error"] = f"{type(e).__name__}: {str(e).splitlines()[0][:200]}"
     return out
@@ -125,6 +136,13 @@ def save_config(account_id: str, store_id: str | None, store_name: str | None,
            returning *""",
         (account_id, store_id, store_name, target_week, json.dumps(items),
          lead_seconds, retry_window_seconds, retry_interval_ms), one=True)
+
+
+def set_requires_approval(account_id: str, value: bool) -> None:
+    """Đặt cài đặt 'quán cần duyệt ca'. Tạo dòng cấu hình (mặc định) nếu tài khoản chưa có."""
+    q("""insert into configs (account_id, requires_approval) values (%s, %s)
+         on conflict (account_id) do update set requires_approval=excluded.requires_approval, updated_at=now()""",
+      (account_id, value), write=True)
 
 
 def set_enabled(account_id: str, enabled: bool) -> None:

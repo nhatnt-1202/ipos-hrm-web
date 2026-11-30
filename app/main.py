@@ -34,8 +34,9 @@ def _startup():
             break
         time.sleep(3)
         report = diag.collect()
-    # 2) DB sống mà thiếu bảng -> tự tạo
-    if report["db_connect"] and not report["schema"]:
+    # 2) DB sống -> chạy schema.sql: tạo bảng thiếu VÀ thêm cột mới vào DB đã có (file viết để chạy lại an toàn).
+    #    Không được bỏ qua khi bảng đã đủ, nếu không DB cũ sẽ không bao giờ được nâng cấp.
+    if report["db_connect"]:
         try:
             db.init_schema(retries=3)
         except Exception as e:  # noqa: BLE001
@@ -367,6 +368,27 @@ def api_overview(request: Request, refresh: int = 0):
         _ov_cache.pop(k, None)
     _ov_cache[key] = (now_ts, data)
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/set-approval")
+async def set_approval(request: Request):
+    """Cài đặt: quán có cần quản lý duyệt ca không (điều khiển cách hiển thị trạng thái và Lịch làm việc)."""
+    account_id = current_account_id(request)
+    if not account_id:
+        return RedirectResponse("/login", status_code=302)
+    value = (await request.form()).get("requires_approval")
+    if value not in ("0", "1"):
+        return _back("err", "Giá trị cài đặt không hợp lệ.")
+    needs = value == "1"
+    try:
+        db.set_requires_approval(account_id, needs)
+    except Exception:  # noqa: BLE001
+        log.exception("set-approval: lỗi ghi DB")
+        return _back("err", "Không lưu được cài đặt do lỗi máy chủ. Vui lòng thử lại.")
+    for k in [k for k in _ov_cache if k[0] == account_id]:   # dữ liệu hiển thị phụ thuộc cài đặt -> bỏ bản lưu tạm
+        _ov_cache.pop(k, None)
+    return _back("ok", "Đã chọn: quán cần quản lý duyệt ca." if needs
+                 else "Đã chọn: quán không cần duyệt, đăng ký xong là có ca.")
 
 
 @app.get("/api/logs")

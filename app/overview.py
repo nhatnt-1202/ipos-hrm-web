@@ -34,8 +34,15 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.astimezone(TZ).isoformat(timespec="seconds") if dt else None
 
 
-def _status(raw: str | None) -> dict:
+def _status(raw: str | None, requires_approval: bool = True) -> dict:
+    """Nhãn trạng thái một ca đã đăng ký.
+
+    Quán CẦN duyệt: Chờ duyệt / Đã duyệt / Từ chối theo iPOS.
+    Quán KHÔNG cần duyệt: đăng ký xong là có ca, nên Chờ duyệt và Đã duyệt đều hiển thị 'Đã đăng ký'
+    (từ chối/huỷ vẫn giữ nguyên vì quản lý vẫn có thể gỡ ca)."""
     raw = (raw or "").upper()
+    if not requires_approval and raw in ("PENDING", "APPROVED"):
+        return {"code": raw, "label": "Đã đăng ký", "tone": "ok"}
     label, tone = STATUS.get(raw, (raw.title() or "Không rõ", "off"))
     return {"code": raw, "label": label, "tone": tone}
 
@@ -85,7 +92,7 @@ def window_info(store_cfg: dict, now: datetime) -> dict:
     return out
 
 
-def slots_from_day(day_data: dict, my_employee_id: str | None) -> list[dict]:
+def slots_from_day(day_data: dict, my_employee_id: str | None, requires_approval: bool = True) -> list[dict]:
     """Từ kết quả get-by-employee-v2 của 1 ngày -> danh sách ca kèm số chỗ. Chỉ đếm, không lộ thông tin người khác."""
     shifts = []
     for it in day_data.get("results", []) or []:
@@ -102,17 +109,17 @@ def slots_from_day(day_data: dict, my_employee_id: str | None) -> list[dict]:
             "shift_id": sd["id"], "name": sd.get("name"), "time_start": sd.get("time_start"), "time_end": sd.get("time_end"),
             "max": mx, "registered": registered,
             "left": (max(mx - registered, 0) if (mx is not None and registered is not None) else None),
-            "mine": bool(mine), "mine_status": _status(mine[0].get("status")) if mine else None,
+            "mine": bool(mine), "mine_status": _status(mine[0].get("status"), requires_approval) if mine else None,
         })
     return shifts
 
 
-def slots_for_week(cli: IposClient, start: date, my_employee_id: str | None) -> dict:
+def slots_for_week(cli: IposClient, start: date, my_employee_id: str | None, requires_approval: bool = True) -> dict:
     days = [start + timedelta(days=i) for i in range(7)]
 
     def one(d: date):
         try:
-            return d, slots_from_day(cli.register_config_by_day(d.isoformat()), my_employee_id), None
+            return d, slots_from_day(cli.register_config_by_day(d.isoformat()), my_employee_id, requires_approval), None
         except IposError as e:
             return d, [], str(e)
 
@@ -124,7 +131,7 @@ def slots_for_week(cli: IposClient, start: date, my_employee_id: str | None) -> 
     }
 
 
-def registrations(rows: list[dict]) -> dict:
+def registrations(rows: list[dict], requires_approval: bool = True) -> dict:
     items = []
     for r in rows:
         try:
@@ -133,7 +140,7 @@ def registrations(rows: list[dict]) -> dict:
             continue
         sd = r.get("shift_data") or {}
         items.append({"date": d.isoformat(), "weekday": d.weekday(), "shift": sd.get("name"),
-                      "time_start": sd.get("time_start"), "time_end": sd.get("time_end"), "status": _status(r.get("status"))})
+                      "time_start": sd.get("time_start"), "time_end": sd.get("time_end"), "status": _status(r.get("status"), requires_approval)})
     items.sort(key=lambda x: (x["date"], x["time_start"] or ""))
     counts: dict[str, int] = {}
     for it in items:
@@ -192,6 +199,8 @@ def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
             return default
 
     store_id = cfg.get("store_id")
+    ra = cfg.get("requires_approval")
+    requires_approval = True if ra is None else bool(ra)          # chưa đặt -> mặc định CẦN duyệt
     with ThreadPoolExecutor(max_workers=6) as ex:
         f_me = ex.submit(safe, "profile", lambda: (cli.me(), cli.company()), ({}, {}))
         f_notif = ex.submit(safe, "notifications", cli.notifications, [])
@@ -205,9 +214,11 @@ def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
     win = window_info(store_cfg or {}, now)
     start = date.fromisoformat(win["slot_week"]["start"]) if win["slot_week"] else (
         now.date() - timedelta(days=now.weekday()) + timedelta(weeks=1))
-    slots = safe("slots", lambda: slots_for_week(cli, start, cli.employee_id), {"start": start.isoformat(), "days": {}})
+    slots = safe("slots", lambda: slots_for_week(cli, start, cli.employee_id, requires_approval),
+                 {"start": start.isoformat(), "days": {}})
 
     return {"generated_at": _iso(now), "profile": profile(me, company), "window": win, "slots": slots,
             "week_plan": week_plan(cfg, win.get("next_open"), now),
-            "registrations": registrations(reg_rows), "notifications": notifications(notif_rows),
+            "registrations": registrations(reg_rows, requires_approval), "notifications": notifications(notif_rows),
+            "settings": {"requires_approval": requires_approval},
             "errors": errors}

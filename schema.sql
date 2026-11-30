@@ -25,6 +25,9 @@ create table if not exists configs (
   updated_at           timestamptz not null default now()
 );
 
+-- Quán có cần quản lý duyệt ca không? true: ca "Chờ duyệt" chưa chắc chắn; false: đăng ký xong là có ca.
+alter table configs add column if not exists requires_approval boolean not null default true;
+
 create table if not exists run_logs (
   id          bigserial primary key,
   account_id  uuid references accounts(id) on delete cascade,

@@ -6,6 +6,7 @@
 {% set store_name = (stores | selectattr("id", "equalto", cfg.store_id) | map(attribute="store_name") | first) if cfg.store_id else None %}
 {% set store_name = store_name or cfg.store_name %}
 {% set picked_total = selected|length %}
+{% set needs_ok = cfg.requires_approval is none or cfg.requires_approval is not defined or cfg.requires_approval %}
 {% set has_err = logs[:5] | selectattr("status", "equalto", "error") | list | length > 0 %}
 {% set tc = {'ok':'badge-ok','error':'badge-err','info':'badge-info'} %}
 {% set name = acc.full_name or acc.hrm_username %}
@@ -21,6 +22,7 @@
 {%- elif n == "check" %}<path d="M20 6 9 17l-5-5"/>
 {%- elif n == "sliders" %}<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>
 {%- elif n == "clock" %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{%- elif n == "calendar" %}<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>
 {%- elif n == "bell" %}<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
 {%- elif n == "logout" %}<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
 {%- endif %}</svg>
@@ -48,11 +50,12 @@
   .nav-item { @apply flex min-h-[3.5rem] flex-col items-center justify-center gap-0.5 text-slate-500 transition-colors dark:text-slate-400 lg:min-h-0 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-lg lg:px-3 lg:py-2.5 lg:hover:bg-slate-100 dark:lg:hover:bg-ink-800; }
   .nav-label { @apply text-[0.6875rem] font-medium leading-4 lg:text-sub; }
   .js[data-tab="home"] [data-nav="home"], .js[data-tab="register"] [data-nav="register"],
-  .js[data-tab="notifications"] [data-nav="notifications"],
+  .js[data-tab="schedule"] [data-nav="schedule"], .js[data-tab="notifications"] [data-nav="notifications"],
   .js[data-tab="logs"] [data-nav="logs"], .js[data-tab="account"] [data-nav="account"] { @apply text-brand-600 dark:text-brand-400 lg:bg-brand-50 dark:lg:bg-brand-500/15; }
   .js[data-tab="home"] [data-nav="home"] .nav-label, .js[data-tab="register"] [data-nav="register"] .nav-label,
-  .js[data-tab="notifications"] [data-nav="notifications"] .nav-label,
+  .js[data-tab="schedule"] [data-nav="schedule"] .nav-label, .js[data-tab="notifications"] [data-nav="notifications"] .nav-label,
   .js[data-tab="logs"] [data-nav="logs"] .nav-label, .js[data-tab="account"] [data-nav="account"] .nav-label { @apply font-semibold; }
+  .seg-btn { @apply flex h-12 cursor-pointer items-center justify-center rounded-lg px-2 text-center text-sub text-slate-600 transition-colors aria-pressed:bg-white aria-pressed:text-brand-700 aria-pressed:shadow-card focus-visible:ring-2 focus-visible:ring-brand-500 dark:text-slate-300 dark:aria-pressed:bg-ink-700 dark:aria-pressed:text-white sm:h-10; }
   .row-link { @apply flex min-h-[3rem] items-center justify-between gap-3 text-sub; }
   .shift-row { @apply flex min-h-[3.5rem] cursor-pointer select-none items-center gap-3 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 transition-colors active:bg-slate-50 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:border-ink-700 dark:bg-ink-850 dark:has-[:checked]:border-brand-400 dark:has-[:checked]:bg-brand-500/15; }
   .seg { @apply flex h-12 cursor-pointer items-center justify-center rounded-lg text-sub text-slate-600 transition-colors has-[:checked]:bg-white has-[:checked]:text-brand-700 has-[:checked]:shadow-card has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:text-slate-300 dark:has-[:checked]:bg-ink-700 dark:has-[:checked]:text-white sm:h-10; }
@@ -70,9 +73,10 @@
     <span class="grid h-9 w-9 place-items-center rounded-lg bg-brand-500 text-white">{{ ico("register") }}</span>
     <span class="leading-tight"><span class="block text-sub font-semibold text-slate-900 dark:text-slate-50">IPA</span><span class="t-meta block">Đăng ký ca tự động</span></span>
   </div>
-  <div class="grid grid-cols-5 lg:flex lg:flex-col lg:gap-1" style="padding-bottom: env(safe-area-inset-bottom)">
+  <div class="grid grid-cols-6 lg:flex lg:flex-col lg:gap-1" style="padding-bottom: env(safe-area-inset-bottom)">
     {{ nav_item("home", "Tổng quan", "home") }}
     {{ nav_item("register", "Đăng ký ca", "register") }}
+    {{ nav_item("schedule", "Lịch ca", "calendar") }}
     {{ nav_item("notifications", "Thông báo", "bell") }}
     {{ nav_item("logs", "Nhật ký", "logs", has_err) }}
     {{ nav_item("account", "Tài khoản", "account") }}
@@ -86,6 +90,7 @@
       <div class="min-w-0">
         <h1 data-tab-panel="home" class="t-title truncate">Tổng quan</h1>
         <h1 data-tab-panel="register" class="t-title truncate">Đăng ký ca</h1>
+        <h1 data-tab-panel="schedule" class="t-title truncate">Lịch làm việc</h1>
         <h1 data-tab-panel="notifications" class="t-title truncate">Thông báo</h1>
         <h1 data-tab-panel="logs" class="t-title truncate">Nhật ký</h1>
         <h1 data-tab-panel="account" class="t-title truncate">Tài khoản</h1>
@@ -305,6 +310,11 @@
     </div>
 
     <!-- ===================== TÀI KHOẢN ===================== -->
+    <!-- ===================== LỊCH LÀM VIỆC (nội dung do partials/overview.html điền) ===================== -->
+    <div data-tab-panel="schedule" id="sched-panel" class="space-y-4">
+      <p class="t-caption">Đang tải lịch làm việc từ iPOS…</p>
+    </div>
+
     <!-- ===================== THÔNG BÁO (nội dung do partials/overview.html điền) ===================== -->
     <div data-tab-panel="notifications" id="notif-panel" class="space-y-3">
       <p class="t-caption" id="notif-loading">Đang tải thông báo từ iPOS…</p>
@@ -338,6 +348,18 @@
         </dl>
       </section>
 
+      <section aria-labelledby="appr-h">
+        <h2 id="appr-h" class="t-section mb-2">Duyệt ca</h2>
+        <form method="post" action="/set-approval" class="card card-pad space-y-3" data-busy>
+          <p class="t-body">Quán của bạn có cần quản lý duyệt ca đã đăng ký không?</p>
+          <div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-ink-800">
+            <button type="submit" name="requires_approval" value="1" aria-pressed="{{ 'true' if needs_ok else 'false' }}" class="seg-btn">Cần duyệt</button>
+            <button type="submit" name="requires_approval" value="0" aria-pressed="{{ 'false' if needs_ok else 'true' }}" class="seg-btn">Không cần duyệt</button>
+          </div>
+          <p class="t-caption">{% if needs_ok %}Ca “Chờ duyệt” chưa chắc chắn, chỉ ca “Đã duyệt” mới chính thức.{% else %}Đăng ký xong là có ca, hiển thị là “Đã đăng ký”.{% endif %} Cài đặt này áp dụng cho Lịch ca và mọi nơi hiển thị trạng thái.</p>
+        </form>
+      </section>
+
       <form method="post" action="/logout">
         <button class="btn-danger w-full">{{ ico("logout", "h-5 w-5") }}Đăng xuất</button>
       </form>
@@ -363,7 +385,7 @@
 
 <script>
 (function () {
-  var root = document.documentElement, tabs = ['home','register','notifications','logs','account'];
+  var root = document.documentElement, tabs = ['home','register','schedule','notifications','logs','account'];
   var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
 
   /* Tabs */

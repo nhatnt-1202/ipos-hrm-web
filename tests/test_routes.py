@@ -218,10 +218,48 @@ class Toggle(Base):
         self.assertEqual(self.result("/toggle", {})["t"], "warn")
 
 
+class SetApproval(Base):
+    def test_can_duyet(self):
+        f = self.result("/set-approval", {"requires_approval": "1"})
+        self.assertEqual(f["t"], "ok")
+        self.assertIn("cần quản lý duyệt", f["m"])
+        self.db.set_requires_approval.assert_called_once_with(ACC, True)
+
+    def test_khong_can_duyet(self):
+        f = self.result("/set-approval", {"requires_approval": "0"})
+        self.assertEqual(f["t"], "ok")
+        self.assertIn("không cần duyệt", f["m"])
+        self.db.set_requires_approval.assert_called_once_with(ACC, False)
+
+    def test_gia_tri_khong_hop_le(self):
+        for bad in ("", "2", "true", "yes", None):
+            data = {} if bad is None else {"requires_approval": bad}
+            self.db.set_requires_approval.reset_mock()
+            self.assertEqual(self.result("/set-approval", data)["t"], "err", bad)
+            self.db.set_requires_approval.assert_not_called()
+
+    def test_loi_db(self):
+        self.db.set_requires_approval.side_effect = RuntimeError("boom")
+        f = self.result("/set-approval", {"requires_approval": "0"})
+        self.assertEqual(f["t"], "err")
+        self.assertNotIn("boom", f["m"])
+
+    def test_bo_ban_luu_tam_cua_dung_tai_khoan(self):
+        from app.main import _ov_cache
+        _ov_cache[(ACC, "s1")] = (0, {"x": 1})
+        _ov_cache[(ACC, "")] = (0, {"x": 2})
+        _ov_cache[("nguoi-khac", "s1")] = (0, {"x": 3})
+        self.addCleanup(_ov_cache.clear)
+        self.result("/set-approval", {"requires_approval": "0"})
+        self.assertNotIn((ACC, "s1"), _ov_cache)
+        self.assertNotIn((ACC, ""), _ov_cache)
+        self.assertIn(("nguoi-khac", "s1"), _ov_cache)                                  # không đụng tài khoản khác
+
+
 class Auth(unittest.TestCase):
     def test_chua_dang_nhap_thi_ve_trang_dang_nhap(self):
         c = TestClient(app, follow_redirects=False)
-        for path in ("/save-config", "/auto-register", "/register-now", "/run-now", "/toggle"):
+        for path in ("/save-config", "/auto-register", "/register-now", "/run-now", "/toggle", "/set-approval"):
             r = c.post(path, data=FORM_OK)
             self.assertEqual((r.status_code, r.headers["location"]), (302, "/login"), path)
 
