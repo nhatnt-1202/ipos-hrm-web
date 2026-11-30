@@ -5,9 +5,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DATABASE_URL = os.environ.get("DATABASE_URL", "")
-APP_SECRET = os.environ.get("APP_SECRET", "dev-insecure-secret")
-FERNET_KEY = os.environ.get("FERNET_KEY", "")
+
+def _env(name: str, default: str = "") -> str:
+    """Đọc biến môi trường, bỏ khoảng trắng và dấu nháy thừa (hay dính khi dán vào dashboard)."""
+    return os.environ.get(name, default).strip().strip('"').strip("'").strip()
+
+
+DATABASE_URL = _env("DATABASE_URL")
+APP_SECRET = _env("APP_SECRET", "dev-insecure-secret")
+FERNET_KEY = _env("FERNET_KEY")
 TZ_NAME = os.environ.get("TZ", "Asia/Ho_Chi_Minh")
 TZ = ZoneInfo(TZ_NAME)
 PORT = int(os.environ.get("PORT", "8000"))

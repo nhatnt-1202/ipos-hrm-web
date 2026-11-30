@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from fastapi import FastAPI, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
-from . import db, scheduler
+from . import db, diag, scheduler
 from .auth import make_session, current_account_id
 from .config import SESSION_COOKIE, TZ, PORT
 from .crypto import encrypt, decrypt
@@ -26,10 +27,24 @@ WEEKDAY_LABELS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 
 
 @app.on_event("startup")
 def _startup():
-    try:
-        db.init_schema()
-    except Exception as e:  # noqa: BLE001
-        log.warning("init_schema lỗi: %s", e)
+    # 1) Đợi DB (serverless có thể cần vài giây để thức dậy)
+    report = diag.collect()
+    for _ in range(2):
+        if report["db_connect"]:
+            break
+        time.sleep(3)
+        report = diag.collect()
+    # 2) DB sống mà thiếu bảng -> tự tạo
+    if report["db_connect"] and not report["schema"]:
+        try:
+            db.init_schema(retries=3)
+        except Exception as e:  # noqa: BLE001
+            log.warning("init_schema lỗi: %s", e)
+        report = diag.collect()
+    # 3) Ghi báo cáo cuối cùng (APP_SECRET / FERNET_KEY / DB / bảng)
+    diag.log_report(report)
+    if not report["db_connect"]:
+        log.error("Chưa kết nối được DB — kiểm tra DATABASE_URL (xem dòng lỗi ở trên).")
     try:
         scheduler.start()
     except Exception as e:  # noqa: BLE001
@@ -67,8 +82,14 @@ def login_submit(username: str = Form(...), password: str = Form(...)):
         cli.login(username.strip(), password)
     except IposError as e:
         return RedirectResponse(f"/login?error={e}", status_code=302)
-    acc = db.upsert_account(username.strip(), encrypt(password), cli.employee_id,
-                            cli.company_id, cli.full_name)
+    try:
+        acc = db.upsert_account(username.strip(), encrypt(password), cli.employee_id,
+                                cli.company_id, cli.full_name)
+    except Exception:  # noqa: BLE001
+        log.exception("Đăng nhập: không lưu được tài khoản (kiểm tra FERNET_KEY / DATABASE_URL / bảng)")
+        return RedirectResponse(
+            "/login?error=Máy chủ chưa cấu hình đúng (khoá mã hoá hoặc cơ sở dữ liệu). Xem /readyz",
+            status_code=302)
     resp = RedirectResponse("/dashboard", status_code=302)
     resp.set_cookie(SESSION_COOKIE, make_session(str(acc["id"])),
                     httponly=True, samesite="lax", max_age=7 * 24 * 3600)
@@ -211,3 +232,10 @@ def api_logs(request: Request):
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
+
+
+@app.get("/readyz")
+def readyz():
+    """Sẵn sàng phục vụ? Chỉ trả true/false từng thành phần (không lộ chi tiết)."""
+    d = diag.collect()
+    return JSONResponse(diag.public_view(d), status_code=200 if diag.is_ready(d) else 503)

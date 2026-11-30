@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import psycopg
 from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 
@@ -31,6 +32,27 @@ def pool() -> ConnectionPool:
         _pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=5,
                                kwargs={"row_factory": dict_row}, configure=_configure)
     return _pool
+
+
+def check(timeout: int = 8) -> dict:
+    """Kiểm tra DB bằng kết nối riêng, có timeout ngắn (không dùng pool)."""
+    out = {"configured": bool(DATABASE_URL), "connect": False, "schema": False, "error": None}
+    if not DATABASE_URL:
+        out["error"] = "DATABASE_URL đang trống"
+        return out
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=timeout) as conn:
+            out["connect"] = True
+            n = conn.execute(
+                "select count(*) from information_schema.tables "
+                "where table_schema='public' and table_name in ('accounts','configs','run_logs')"
+            ).fetchone()[0]
+            out["schema"] = (n == 3)
+            if not out["schema"]:
+                out["error"] = f"mới có {n}/3 bảng (accounts, configs, run_logs)"
+    except Exception as e:  # noqa: BLE001
+        out["error"] = f"{type(e).__name__}: {str(e).splitlines()[0][:200]}"
+    return out
 
 
 def init_schema(retries: int = 10, delay: float = 2.0) -> None:
