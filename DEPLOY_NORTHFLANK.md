@@ -6,6 +6,8 @@ App **tự tạo bảng** khi khởi động nên **không cần chạy `schema.
 > Kết quả: app có URL public HTTPS, scheduler chạy 24/7 canh đúng giây mở ca.
 > ⚠️ Điều khoản gói free có thể thay đổi — xem https://northflank.com/pricing trước khi làm.
 
+> ⚠️ **Cập nhật:** Northflank hiện **yêu cầu thêm thẻ** để xác minh (kể cả gói free). Nếu bạn không có thẻ, dùng `DEPLOY_RENDER.md` (Render + Neon + cron ping).
+
 ---
 
 ## 0. Chuẩn bị

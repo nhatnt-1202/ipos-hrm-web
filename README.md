@@ -175,9 +175,12 @@ Railway chạy app **luôn-bật** (hợp với scheduler canh giây) và có Po
 
 ## 7. Deploy cách khác
 
-### Northflank — miễn phí, KHÔNG cần thẻ (xem `DEPLOY_NORTHFLANK.md`)
-Deploy từ GitHub bằng `Dockerfile` + Postgres addon free, chạy luôn-bật. Phù hợp khi không có
-thẻ tín dụng. (Gói Sandbox có thể đổi điều khoản — kiểm tra trước.)
+### Render + Neon + cron ping — miễn phí, KHÔNG cần thẻ (xem `DEPLOY_RENDER.md`) ⭐
+Web trên Render (free), Postgres trên Neon (free), cron-job.org ping `/healthz` để giữ app thức.
+Hợp nhất khi không có thẻ tín dụng.
+
+### Northflank (xem `DEPLOY_NORTHFLANK.md`)
+Lưu ý: hiện **yêu cầu thêm thẻ** để xác minh tài khoản, nên không hợp nếu không có thẻ.
 
 ### Oracle Cloud — miễn phí, chạy VM (xem `DEPLOY_ORACLE.md`)
 Always Free VM + Docker Compose. Ổn định 24/7 nhưng đăng ký cần thẻ để xác minh.
