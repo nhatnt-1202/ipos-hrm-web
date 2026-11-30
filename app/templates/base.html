@@ -14,7 +14,7 @@
     /* Chọn tab ngay từ <head> để không bị nháy nội dung */
     (function () {
       var d = document.documentElement; d.classList.add('js');
-      var tabs = ['home','register','logs','account'], h = (location.hash || '').slice(1);
+      var tabs = ['home','register','notifications','logs','account'], h = (location.hash || '').slice(1);
       if (tabs.indexOf(h) < 0) { try { h = sessionStorage.getItem('ipa_tab'); } catch (e) {} }
       d.setAttribute('data-tab', tabs.indexOf(h) > -1 ? h : 'home');
     })();
@@ -83,6 +83,7 @@
     /* Tabs (chỉ ẩn khi có JS) */
     .js[data-tab="home"] [data-tab-panel]:not([data-tab-panel="home"]),
     .js[data-tab="register"] [data-tab-panel]:not([data-tab-panel="register"]),
+    .js[data-tab="notifications"] [data-tab-panel]:not([data-tab-panel="notifications"]),
     .js[data-tab="logs"] [data-tab-panel]:not([data-tab-panel="logs"]),
     .js[data-tab="account"] [data-tab-panel]:not([data-tab-panel="account"]) { display: none; }
     html { overflow-x: hidden; }

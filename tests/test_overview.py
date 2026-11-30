@@ -139,17 +139,26 @@ class Registrations(unittest.TestCase):
 
 
 class Notifications(unittest.TestCase):
-    def test_sap_xep_bo_html_va_gioi_han(self):
+    def test_sap_xep_bo_html(self):
         rows = [{"title": f"T{i}", "content": "<b>Xin</b> chào", "created_at": 1796000000 + i, "is_read": i % 2, "type": "X"} for i in range(12)]
-        n = ov.notifications(rows, 5)
-        self.assertEqual(n["unread"], 5)
-        self.assertEqual(len(n["items"]), 8)
+        n = ov.notifications(rows)
+        self.assertEqual(len(n["items"]), 12)
         self.assertEqual(n["items"][0]["title"], "T11")                           # mới nhất trước
         self.assertEqual(n["items"][0]["content"], "Xin chào")
         self.assertIsInstance(n["items"][0]["is_read"], bool)
 
+    def test_khong_con_dem_chua_doc(self):
+        n = ov.notifications([{"title": "A", "is_read": 0}])
+        self.assertNotIn("unread", n)
+
+    def test_gioi_han_so_luong(self):
+        rows = [{"title": f"T{i}", "created_at": i} for i in range(ov.NOTIFICATION_LIMIT + 20)]
+        n = ov.notifications(rows)
+        self.assertEqual(len(n["items"]), ov.NOTIFICATION_LIMIT)
+        self.assertEqual(n["items"][0]["title"], f"T{ov.NOTIFICATION_LIMIT + 19}")
+
     def test_thieu_truong(self):
-        n = ov.notifications([{"title": None, "content": None}], 0)
+        n = ov.notifications([{"title": None, "content": None}])
         self.assertEqual(n["items"][0]["title"], "")
         self.assertIsNone(n["items"][0]["created_at"])
 
@@ -183,7 +192,6 @@ class Build(unittest.TestCase):
         def me(self): return self._maybe("me", {"account_info": {"first_name": "A"}, "employee_info": {"role_id": "STAFF"}})
         def company(self): return {"name": "Cty"}
         def notifications(self): return self._maybe("notifications", [])
-        def unread_count(self): return 0
         def registered(self): return self._maybe("registered", [])
         def store_config(self, store_id): return STORE_MON
         def register_config_by_day(self, d): return self._maybe("slots", {"results": [shift_item(regs=[person(ME)])]})

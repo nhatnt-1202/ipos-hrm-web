@@ -21,6 +21,7 @@
 {%- elif n == "check" %}<path d="M20 6 9 17l-5-5"/>
 {%- elif n == "sliders" %}<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>
 {%- elif n == "clock" %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{%- elif n == "bell" %}<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
 {%- elif n == "logout" %}<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
 {%- endif %}</svg>
 {%- endmacro %}
@@ -47,8 +48,10 @@
   .nav-item { @apply flex min-h-[3.5rem] flex-col items-center justify-center gap-0.5 text-slate-500 transition-colors dark:text-slate-400 lg:min-h-0 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-lg lg:px-3 lg:py-2.5 lg:hover:bg-slate-100 dark:lg:hover:bg-ink-800; }
   .nav-label { @apply text-[0.6875rem] font-medium leading-4 lg:text-sub; }
   .js[data-tab="home"] [data-nav="home"], .js[data-tab="register"] [data-nav="register"],
+  .js[data-tab="notifications"] [data-nav="notifications"],
   .js[data-tab="logs"] [data-nav="logs"], .js[data-tab="account"] [data-nav="account"] { @apply text-brand-600 dark:text-brand-400 lg:bg-brand-50 dark:lg:bg-brand-500/15; }
   .js[data-tab="home"] [data-nav="home"] .nav-label, .js[data-tab="register"] [data-nav="register"] .nav-label,
+  .js[data-tab="notifications"] [data-nav="notifications"] .nav-label,
   .js[data-tab="logs"] [data-nav="logs"] .nav-label, .js[data-tab="account"] [data-nav="account"] .nav-label { @apply font-semibold; }
   .row-link { @apply flex min-h-[3rem] items-center justify-between gap-3 text-sub; }
   .shift-row { @apply flex min-h-[3.5rem] cursor-pointer select-none items-center gap-3 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 transition-colors active:bg-slate-50 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:border-ink-700 dark:bg-ink-850 dark:has-[:checked]:border-brand-400 dark:has-[:checked]:bg-brand-500/15; }
@@ -67,9 +70,10 @@
     <span class="grid h-9 w-9 place-items-center rounded-lg bg-brand-500 text-white">{{ ico("register") }}</span>
     <span class="leading-tight"><span class="block text-sub font-semibold text-slate-900 dark:text-slate-50">IPA</span><span class="t-meta block">Đăng ký ca tự động</span></span>
   </div>
-  <div class="grid grid-cols-4 lg:flex lg:flex-col lg:gap-1" style="padding-bottom: env(safe-area-inset-bottom)">
+  <div class="grid grid-cols-5 lg:flex lg:flex-col lg:gap-1" style="padding-bottom: env(safe-area-inset-bottom)">
     {{ nav_item("home", "Tổng quan", "home") }}
     {{ nav_item("register", "Đăng ký ca", "register") }}
+    {{ nav_item("notifications", "Thông báo", "bell") }}
     {{ nav_item("logs", "Nhật ký", "logs", has_err) }}
     {{ nav_item("account", "Tài khoản", "account") }}
   </div>
@@ -82,6 +86,7 @@
       <div class="min-w-0">
         <h1 data-tab-panel="home" class="t-title truncate">Tổng quan</h1>
         <h1 data-tab-panel="register" class="t-title truncate">Đăng ký ca</h1>
+        <h1 data-tab-panel="notifications" class="t-title truncate">Thông báo</h1>
         <h1 data-tab-panel="logs" class="t-title truncate">Nhật ký</h1>
         <h1 data-tab-panel="account" class="t-title truncate">Tài khoản</h1>
       </div>
@@ -285,6 +290,11 @@
     </div>
 
     <!-- ===================== TÀI KHOẢN ===================== -->
+    <!-- ===================== THÔNG BÁO (nội dung do partials/overview.html điền) ===================== -->
+    <div data-tab-panel="notifications" id="notif-panel" class="space-y-3">
+      <p class="t-caption" id="notif-loading">Đang tải thông báo từ iPOS…</p>
+    </div>
+
     <div data-tab-panel="account" class="space-y-5">
       <section class="card card-pad flex items-center gap-4">
         <span class="grid h-14 w-14 flex-none place-items-center rounded-full bg-brand-50 text-title text-brand-700 dark:bg-brand-500/15 dark:text-brand-200" aria-hidden="true">{{ name[:1]|upper }}</span>
@@ -338,7 +348,7 @@
 
 <script>
 (function () {
-  var root = document.documentElement, tabs = ['home','register','logs','account'];
+  var root = document.documentElement, tabs = ['home','register','notifications','logs','account'];
   var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
 
   /* Tabs */

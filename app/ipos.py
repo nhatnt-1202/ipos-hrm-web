@@ -120,10 +120,6 @@ class IposClient:
     def notifications(self) -> list:
         return self._get("/notification/list").get("data", []) or []
 
-    def unread_count(self) -> int:
-        d = self._get("/notification/count-unread").get("data")
-        return int(d) if isinstance(d, (int, float)) else 0
-
     def registered(self) -> list:
         return self._get("/work-schedule-register/list").get("data", [])
 

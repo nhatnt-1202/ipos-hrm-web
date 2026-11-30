@@ -272,7 +272,7 @@ mất khoảng 0,5 giây). Chỉ **đọc** dữ liệu của chính người d�
 | Giờ mở đăng ký | Đếm ngược tới lúc mở (hoặc lúc đóng nếu đang mở), quy tắc mở hằng tuần, tuần được đăng ký | `work-schedule-config/get` |
 | Số chỗ từng ca | "Còn 9/10 chỗ" (vàng khi ≤ 2, đỏ khi đầy), nhãn "Đã đăng ký · Chờ duyệt" trên ca của mình | `work-schedule-config/get-by-employee-v2` |
 | Ca đã đăng ký | Danh sách + trạng thái (chờ duyệt, đã duyệt…) | `work-schedule-register/list` |
-| Thông báo | Số chưa đọc + 3 thông báo mới nhất | `notification/list`, `count-unread` |
+| Thông báo | **Tab Thông báo riêng**: danh sách thông báo từ iPOS (mới nhất trước, tối đa 50), không đếm chưa đọc | `notification/list` |
 | Hồ sơ | Công ty, vai trò, loại hợp đồng, ngày vào làm | `account/me`, `company/info` |
 
 Lưu ý:

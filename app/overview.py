@@ -141,14 +141,18 @@ def registrations(rows: list[dict]) -> dict:
     return {"total": len(items), "counts": counts, "items": items}
 
 
-def notifications(rows: list[dict], unread: int) -> dict:
+NOTIFICATION_LIMIT = 50
+
+
+def notifications(rows: list[dict]) -> dict:
+    """Thông báo của chính người dùng, mới nhất trước (tab Thông báo). Không đếm chưa đọc."""
     out = []
-    for n in sorted(rows, key=lambda x: x.get("created_at") or 0, reverse=True)[:8]:
+    for n in sorted(rows, key=lambda x: x.get("created_at") or 0, reverse=True)[:NOTIFICATION_LIMIT]:
         ts = n.get("created_at")
         out.append({"title": _strip_tags(n.get("title")), "content": _strip_tags(n.get("content")),
                     "created_at": _iso(datetime.fromtimestamp(ts, TZ)) if isinstance(ts, (int, float)) else None,
                     "is_read": bool(n.get("is_read")), "type": n.get("type")})
-    return {"unread": unread, "items": out}
+    return {"items": out}
 
 
 def profile(me: dict, company: dict) -> dict:
@@ -176,11 +180,11 @@ def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
     store_id = cfg.get("store_id")
     with ThreadPoolExecutor(max_workers=6) as ex:
         f_me = ex.submit(safe, "profile", lambda: (cli.me(), cli.company()), ({}, {}))
-        f_notif = ex.submit(safe, "notifications", lambda: (cli.notifications(), cli.unread_count()), ([], 0))
+        f_notif = ex.submit(safe, "notifications", cli.notifications, [])
         f_regs = ex.submit(safe, "registrations", cli.registered, [])
         f_store = ex.submit(safe, "window", (lambda: cli.store_config(store_id)) if store_id else (lambda: {}), {})
         me, company = f_me.result()
-        notif_rows, unread = f_notif.result()
+        notif_rows = f_notif.result()
         reg_rows = f_regs.result()
         store_cfg = f_store.result()
 
@@ -190,5 +194,5 @@ def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
     slots = safe("slots", lambda: slots_for_week(cli, start, cli.employee_id), {"start": start.isoformat(), "days": {}})
 
     return {"generated_at": _iso(now), "profile": profile(me, company), "window": win, "slots": slots,
-            "registrations": registrations(reg_rows), "notifications": notifications(notif_rows, unread),
+            "registrations": registrations(reg_rows), "notifications": notifications(notif_rows),
             "errors": errors}
