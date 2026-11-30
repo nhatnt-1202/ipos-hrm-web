@@ -29,6 +29,10 @@ WEEKDAY_LABELS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 
 @app.on_event("startup")
 def _startup():
     try:
+        db.init_schema()
+    except Exception as e:  # noqa: BLE001
+        log.warning("init_schema lỗi: %s", e)
+    try:
         scheduler.start()
     except Exception as e:  # noqa: BLE001
         log.warning("Không khởi động được scheduler: %s", e)

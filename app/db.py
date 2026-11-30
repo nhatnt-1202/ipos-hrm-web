@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import json
+import time
+import logging
+from pathlib import Path
 from typing import Any
 
 from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 
 from .config import DATABASE_URL, TZ_NAME
+
+log = logging.getLogger("db")
+_SCHEMA = Path(__file__).resolve().parent.parent / "schema.sql"
 
 _pool: ConnectionPool | None = None
 
@@ -25,6 +31,26 @@ def pool() -> ConnectionPool:
         _pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=5,
                                kwargs={"row_factory": dict_row}, configure=_configure)
     return _pool
+
+
+def init_schema(retries: int = 10, delay: float = 2.0) -> None:
+    """Tự tạo bảng khi khởi động (schema.sql dùng IF NOT EXISTS nên chạy lại an toàn).
+    Thử lại vài lần phòng khi DB chưa sẵn sàng lúc container vừa lên."""
+    if not _SCHEMA.exists():
+        log.warning("Không thấy schema.sql tại %s — bỏ qua tự tạo bảng.", _SCHEMA)
+        return
+    sql = _SCHEMA.read_text(encoding="utf-8")
+    for attempt in range(1, retries + 1):
+        try:
+            with pool().connection() as conn:
+                conn.execute(sql)
+                conn.commit()
+            log.info("Schema OK (bảng đã sẵn sàng).")
+            return
+        except Exception as e:  # noqa: BLE001
+            log.warning("init_schema thử %d/%d lỗi: %s", attempt, retries, e)
+            time.sleep(delay)
+    log.error("Không khởi tạo được schema sau %d lần thử.", retries)
 
 
 def q(sql: str, params: tuple = (), *, one: bool = False, write: bool = False):

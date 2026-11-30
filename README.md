@@ -175,6 +175,13 @@ Railway chạy app **luôn-bật** (hợp với scheduler canh giây) và có Po
 
 ## 7. Deploy cách khác
 
+### Northflank — miễn phí, KHÔNG cần thẻ (xem `DEPLOY_NORTHFLANK.md`)
+Deploy từ GitHub bằng `Dockerfile` + Postgres addon free, chạy luôn-bật. Phù hợp khi không có
+thẻ tín dụng. (Gói Sandbox có thể đổi điều khoản — kiểm tra trước.)
+
+### Oracle Cloud — miễn phí, chạy VM (xem `DEPLOY_ORACLE.md`)
+Always Free VM + Docker Compose. Ổn định 24/7 nhưng đăng ký cần thẻ để xác minh.
+
 ### Render
 - **New → Web Service** (chọn Docker) từ repo.
 - Thêm **Render PostgreSQL**, copy connection string vào `DATABASE_URL`.
@@ -213,7 +220,11 @@ rồi chạy `schema.sql` trong SQL Editor. Không cần sửa code.
 
 ## 9. Cơ sở dữ liệu
 
-Chạy `schema.sql` một lần. 3 bảng:
+> App **tự tạo bảng khi khởi động** (đọc `schema.sql`, dùng `IF NOT EXISTS`), nên thường
+> **không cần chạy tay**. Chỉ cần `DATABASE_URL` trỏ tới một Postgres rỗng là đủ.
+> (Muốn tạo thủ công vẫn được: `psql "$DATABASE_URL" -f schema.sql`.)
+
+3 bảng:
 
 - **`accounts`** — 1 dòng / tài khoản iPOS: `hrm_username`, `hrm_password_enc` (đã mã hoá),
   `employee_id`, `company_id`, `full_name`, `last_login_at`.
