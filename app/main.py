@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
-from . import db, diag, scheduler
+from . import db, diag, overview, scheduler
 from .auth import make_session, current_account_id
 from .config import SESSION_COOKIE, TZ, PORT
 from .crypto import encrypt, decrypt
@@ -215,6 +215,33 @@ def run_now(request: Request):
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"error": str(e)}, status_code=500)
     return RedirectResponse("/dashboard", status_code=302)
+
+
+_ov_cache: dict[tuple[str, str], tuple[float, dict]] = {}
+_OV_TTL = 20.0   # giây: làm mới trang liên tục không dồn request sang iPOS
+
+
+@app.get("/api/overview")
+def api_overview(request: Request, refresh: int = 0):
+    """Thông tin bổ sung từ iPOS cho dashboard (hồ sơ, giờ mở, số chỗ từng ca, đăng ký, thông báo)."""
+    account_id = current_account_id(request)
+    if not account_id:
+        return JSONResponse({"error": "chưa đăng nhập"}, status_code=401)
+    cfg = db.get_config(account_id) or {}
+    key = (account_id, cfg.get("store_id") or "")
+    now_ts = time.time()
+    hit = _ov_cache.get(key)
+    if hit and not refresh and now_ts - hit[0] < _OV_TTL:
+        return JSONResponse(hit[1], headers={"Cache-Control": "no-store"})
+    try:
+        cli = _client_for(account_id)
+    except IposError as e:
+        return JSONResponse({"error": f"Không đăng nhập được iPOS: {e}"}, status_code=502)
+    data = overview.build(cli, cfg, datetime.now(TZ))
+    for k in [k for k, (t, _) in _ov_cache.items() if now_ts - t > 300]:   # dọn mục cũ
+        _ov_cache.pop(k, None)
+    _ov_cache[key] = (now_ts, data)
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/logs")

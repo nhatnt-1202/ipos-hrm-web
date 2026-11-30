@@ -1,0 +1,236 @@
+{# Thông tin bổ sung từ iPOS cho dashboard. Tự chèn vào các tab bằng JS (dựa vào data-tab-panel),
+   dữ liệu lấy từ /api/overview. Chỉ cần include 1 lần cuối dashboard.html. #}
+<script>
+(function () {
+  'use strict';
+  var API = '/api/overview';
+  var WD = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'];
+  var SH = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+  var TONE = { ok: 'badge-ok', err: 'badge-err', info: 'badge-info', off: 'badge-off' };
+  var AMBER = 'badge bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400';
+  var state = { data: null, timer: null, loading: false };
+
+  /* ---------- tiện ích DOM (luôn dùng textContent, không innerHTML với dữ liệu ngoài) ---------- */
+  function h(tag, cls, kids) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    (kids || []).forEach(function (k) {
+      if (k == null || k === false) return;
+      e.appendChild(typeof k === 'string' ? document.createTextNode(k) : k);
+    });
+    return e;
+  }
+  function panel(name) { return document.querySelector('[data-tab-panel="' + name + '"]:not(h1)'); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtDate(iso) { var d = new Date(iso + (iso.length === 10 ? 'T00:00:00' : '')); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1); }
+  function fmtDateFull(iso) { var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : '—'; }
+  function fmtDT(iso) {
+    var d = new Date(iso);
+    return SH[(d.getDay() + 6) % 7] + ' ' + pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function ago(iso) {
+    var s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 60) return 'vừa xong';
+    if (s < 3600) return Math.floor(s / 60) + ' phút trước';
+    if (s < 86400) return Math.floor(s / 3600) + ' giờ trước';
+    return Math.floor(s / 86400) + ' ngày trước';
+  }
+  function countdown(ms) {
+    if (ms <= 0) return '00:00:00';
+    var s = Math.floor(ms / 1000), d = Math.floor(s / 86400); s -= d * 86400;
+    var hh = Math.floor(s / 3600); s -= hh * 3600; var mm = Math.floor(s / 60); s -= mm * 60;
+    return (d ? d + ' ngày ' : '') + pad(hh) + ':' + pad(mm) + ':' + pad(s);
+  }
+  function badge(text, tone) { return h('span', TONE[tone] || TONE.off, [text]); }
+  function skeleton(id, title) {
+    return h('section', 'card card-pad', [h('h2', 't-section', [title]), h('p', 't-caption mt-1', ['Đang tải từ iPOS…'])]);
+  }
+  function setId(el, id) { el.id = id; return el; }
+
+  /* ---------- khối ở tab Tổng quan ---------- */
+  function cardWindow(d) {
+    var w = d.window || {}, win = w.window, open = !!(win && win.is_open);
+    var target = open ? win.close : w.next_open;
+    var sec = h('section', 'card card-pad space-y-1.5', []);
+    sec.appendChild(h('div', 'flex items-center justify-between gap-2', [
+      h('h2', 't-section', ['Giờ mở đăng ký']),
+      w.rule || win ? badge(open ? 'Đang mở' : 'Chưa mở', open ? 'ok' : 'off') : null
+    ]));
+    if (!target) {
+      sec.appendChild(h('p', 't-caption', [w.rule ? w.rule.label : 'Chưa chọn cửa hàng hoặc iPOS chưa trả giờ mở.']));
+      return sec;
+    }
+    sec.appendChild(h('p', 't-meta uppercase tracking-wide', [open ? 'Đóng đăng ký sau' : 'Mở đăng ký sau']));
+    var cd = h('p', 'text-title tabular-nums text-slate-900 dark:text-slate-50', ['…']);
+    cd.setAttribute('data-ov-countdown', target); cd.setAttribute('data-ov-open', open ? '1' : '0');
+    sec.appendChild(cd);
+    var lines = [];
+    if (w.rule) lines.push(w.rule.label);
+    if (open && w.next_open) lines.push('Lần mở kế tiếp: ' + fmtDT(w.next_open));
+    if (!open && target) lines.push('Mở lúc ' + fmtDT(target));
+    if (d.slots && d.slots.start && w.slot_week) lines.push('Đăng ký cho tuần ' + fmtDate(w.slot_week.start) + ' – ' + fmtDate(w.slot_week.end));
+    lines.forEach(function (t) { sec.appendChild(h('p', 't-caption', [t])); });
+    return sec;
+  }
+
+  function regRow(it) {
+    return h('li', 'flex items-center justify-between gap-3 px-4 py-2.5', [
+      h('div', 'min-w-0', [
+        h('p', 'truncate text-sub text-slate-900 dark:text-slate-100', [(it.shift || 'Ca') + ' ' + (it.time_start || '') + '–' + (it.time_end || '')]),
+        h('p', 't-caption', [SH[it.weekday] + ' ' + fmtDate(it.date)])
+      ]),
+      badge(it.status.label, it.status.tone)
+    ]);
+  }
+  function cardRegs(d) {
+    var r = d.registrations || { total: 0, counts: {}, items: [] };
+    var sec = h('section', '', []);
+    sec.appendChild(h('div', 'mb-2 flex items-center justify-between', [
+      h('h2', 't-section', ['Ca đã đăng ký trên iPOS']), h('span', 't-meta', [r.total + ' ca'])
+    ]));
+    if (!r.total) { sec.appendChild(h('div', 'card px-4 py-6 text-center', [h('p', 't-caption', ['Chưa có ca nào được đăng ký.'])])); return sec; }
+    var sum = h('div', 'mb-2 flex flex-wrap gap-1.5', []);
+    var seen = {};
+    r.items.forEach(function (it) { if (!seen[it.status.code]) { seen[it.status.code] = it.status; } });
+    Object.keys(r.counts).forEach(function (k) { sum.appendChild(badge(seen[k].label + ' · ' + r.counts[k], seen[k].tone)); });
+    sec.appendChild(sum);
+    var today = new Date().toISOString().slice(0, 10);
+    var upcoming = r.items.filter(function (it) { return it.date >= today; });
+    var list = (upcoming.length ? upcoming : r.items);
+    var ul = h('ul', 'card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden', list.slice(0, 5).map(regRow));
+    sec.appendChild(ul);
+    if (list.length > 5) {
+      var more = h('ul', 'card mt-2 divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden', list.slice(5).map(regRow));
+      var det = h('details', 'mt-2', [
+        h('summary', 'flex min-h-[2.75rem] cursor-pointer items-center text-sub text-brand-600 dark:text-brand-400', ['Xem thêm ' + (list.length - 5) + ' ca']), more
+      ]);
+      sec.appendChild(det);
+    }
+    return sec;
+  }
+
+  function cardNotif(d) {
+    var n = d.notifications || { unread: 0, items: [] };
+    var sec = h('section', '', []);
+    sec.appendChild(h('div', 'mb-2 flex items-center justify-between', [
+      h('h2', 't-section', ['Thông báo từ iPOS']), n.unread ? badge(n.unread + ' chưa đọc', 'err') : null
+    ]));
+    if (!n.items.length) { sec.appendChild(h('div', 'card px-4 py-6 text-center', [h('p', 't-caption', ['Không có thông báo.'])])); return sec; }
+    sec.appendChild(h('ul', 'card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden', n.items.slice(0, 3).map(function (it) {
+      return h('li', 'px-4 py-3', [
+        h('div', 'flex items-start justify-between gap-3', [
+          h('p', 'text-sub text-slate-900 dark:text-slate-100' + (it.is_read ? '' : ' font-semibold'), [it.title || 'Thông báo']),
+          it.created_at ? h('span', 't-meta flex-none', [ago(it.created_at)]) : null
+        ]),
+        it.content ? h('p', 't-caption mt-0.5 line-clamp-2', [it.content]) : null
+      ]);
+    })));
+    return sec;
+  }
+
+  function mountHome(d) {
+    var home = panel('home'); if (!home) return;
+    var old = document.getElementById('ov-home'); if (old) old.remove();
+    var box = h('div', 'space-y-5', [cardWindow(d), cardRegs(d), cardNotif(d)]); box.id = 'ov-home';
+    var hero = home.querySelector('section[aria-labelledby="next-h"]');
+    if (hero && hero.parentNode === home) hero.insertAdjacentElement('afterend', box); else home.insertBefore(box, home.children[1] || null);
+  }
+
+  /* ---------- số chỗ ở tab Đăng ký ca ---------- */
+  function slotBadge(s) {
+    var wrap = h('span', 'mt-1 flex flex-wrap gap-1', []);
+    wrap.setAttribute('data-ov-slot', '1');
+    if (s.max != null && s.registered != null) {
+      var txt = s.left === 0 ? 'Đầy ' + s.registered + '/' + s.max : 'Còn ' + s.left + '/' + s.max + ' chỗ';
+      var cls = s.left === 0 ? TONE.err : (s.left <= 2 ? AMBER : TONE.off);
+      wrap.appendChild(h('span', cls, [txt]));
+    } else if (s.registered != null) {
+      wrap.appendChild(h('span', TONE.off, [s.registered + ' người đã đăng ký']));
+    }
+    if (s.mine) wrap.appendChild(badge('Đã đăng ký · ' + (s.mine_status ? s.mine_status.label : ''), s.mine_status ? s.mine_status.tone : 'info'));
+    return wrap;
+  }
+  function mountSlots(d) {
+    document.querySelectorAll('[data-ov-slot],#ov-slot-note').forEach(function (e) { e.remove(); });
+    var reg = panel('register'); if (!reg) return;
+    var days = (d.slots && d.slots.days) || {};
+    var heading = document.getElementById('shifts-h');
+    if (heading && heading.parentNode) {
+      var failed = d.errors && d.errors.slots;
+      var txt = failed ? 'Không tải được số chỗ từ iPOS.' :
+        'Số chỗ tuần ' + (d.window && d.window.slot_week ? fmtDate(d.window.slot_week.start) + ' – ' + fmtDate(d.window.slot_week.end) : '') + ' (theo iPOS, cập nhật ' + fmtTime(d.generated_at) + ')';
+      var note = h('p', 't-caption mb-2', [txt]); note.id = 'ov-slot-note';
+      heading.parentNode.insertAdjacentElement('afterend', note);
+    }
+    reg.querySelectorAll('input[name="pick"]').forEach(function (inp) {
+      var parts = String(inp.value).split('|'), wd = parts[0], sid = parts[1];
+      var day = days[wd]; if (!day) return;
+      var s = (day.shifts || []).filter(function (x) { return x.shift_id === sid; })[0]; if (!s) return;
+      var box = inp.parentNode.querySelector('.min-w-0'); if (box) box.appendChild(slotBadge(s));
+    });
+  }
+  function fmtTime(iso) { if (!iso) return '—'; var d = new Date(iso); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+
+  /* ---------- thông tin ở tab Tài khoản ---------- */
+  function row(k, v) {
+    return h('div', 'flex justify-between gap-4 px-4 py-3.5', [
+      h('dt', 't-caption', [k]), h('dd', 'min-w-0 text-right text-slate-900 dark:text-slate-100', [v])
+    ]);
+  }
+  function mountAccount(d) {
+    var acc = panel('account'); if (!acc) return;
+    var old = document.getElementById('ov-account'); if (old) old.remove();
+    var p = d.profile || {}, n = d.notifications || { unread: 0 };
+    var st = p.status === 'WORKING' ? 'Đang làm việc' : (p.status || '—');
+    var dl = h('dl', 'card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden text-body', [
+      row('Công ty', p.company || '—'), row('Vai trò', p.role || '—'), row('Loại hợp đồng', p.type || '—'),
+      row('Ngày vào làm', fmtDateFull(p.join_date)), row('Trạng thái', st),
+      row('Thông báo chưa đọc', String(n.unread || 0))
+    ]);
+    var sec = h('section', '', [h('h2', 't-section mb-2', ['Thông tin từ iPOS']), dl]); sec.id = 'ov-account';
+    var first = acc.querySelector('section'); if (first) first.insertAdjacentElement('afterend', sec); else acc.prepend(sec);
+  }
+
+  /* ---------- đếm ngược ---------- */
+  function tick() {
+    document.querySelectorAll('[data-ov-countdown]').forEach(function (el) {
+      var ms = new Date(el.getAttribute('data-ov-countdown')).getTime() - Date.now();
+      el.textContent = countdown(ms);
+      if (ms <= 0 && !state.loading && !el.dataset.refetched) { el.dataset.refetched = '1'; setTimeout(function () { load(true); }, 2500); }
+    });
+  }
+
+  /* ---------- tải dữ liệu ---------- */
+  function showError(msg) {
+    var home = panel('home'); if (!home) return;
+    var old = document.getElementById('ov-home'); if (old) old.remove();
+    var btn = h('button', 'btn-secondary mt-3', ['Thử lại']); btn.type = 'button'; btn.addEventListener('click', function () { load(true); });
+    var box = h('section', 'card card-pad', [h('h2', 't-section', ['Chưa tải được thông tin từ iPOS']), h('p', 't-caption mt-1', [msg || 'Vui lòng thử lại.']), btn]);
+    box.id = 'ov-home';
+    var hero = home.querySelector('section[aria-labelledby="next-h"]');
+    if (hero && hero.parentNode === home) hero.insertAdjacentElement('afterend', box); else home.appendChild(box);
+  }
+  function load(force) {
+    if (state.loading) return; state.loading = true;
+    fetch(API + (force ? '?refresh=1' : ''), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error(r.status === 401 ? 'Phiên đăng nhập đã hết hạn.' : 'Máy chủ trả lỗi ' + r.status); return r.json(); })
+      .then(function (d) { state.data = d; mountHome(d); mountSlots(d); mountAccount(d); tick(); })
+      .catch(function (e) { if (!state.data) showError(e.message); })
+      .then(function () { state.loading = false; });
+  }
+
+  function init() {
+    var home = panel('home');
+    if (home && !document.getElementById('ov-home')) {
+      var hero = home.querySelector('section[aria-labelledby="next-h"]');
+      var sk = h('div', 'space-y-5', [skeleton('a', 'Giờ mở đăng ký')]); sk.id = 'ov-home';
+      if (hero && hero.parentNode === home) hero.insertAdjacentElement('afterend', sk);
+    }
+    load(false);
+    setInterval(tick, 1000);
+    setInterval(function () { if (!document.hidden) load(false); }, 60000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) load(false); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
+</script>

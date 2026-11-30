@@ -262,6 +262,27 @@ rồi chạy `schema.sql` trong SQL Editor. Không cần sửa code.
 
 ---
 
+## 10b. Thông tin lấy từ iPOS hiển thị trên dashboard
+
+Dashboard gọi `GET /api/overview` (đăng nhập mới dùng được, cache 20 giây, các API iPOS gọi song song nên
+mất khoảng 0,5 giây). Chỉ **đọc** dữ liệu của chính người dùng:
+
+| Khối | Hiển thị | Nguồn iPOS |
+|------|----------|------------|
+| Giờ mở đăng ký | Đếm ngược tới lúc mở (hoặc lúc đóng nếu đang mở), quy tắc mở hằng tuần, tuần được đăng ký | `work-schedule-config/get` |
+| Số chỗ từng ca | "Còn 9/10 chỗ" (vàng khi ≤ 2, đỏ khi đầy), nhãn "Đã đăng ký · Chờ duyệt" trên ca của mình | `work-schedule-config/get-by-employee-v2` |
+| Ca đã đăng ký | Danh sách + trạng thái (chờ duyệt, đã duyệt…) | `work-schedule-register/list` |
+| Thông báo | Số chưa đọc + 3 thông báo mới nhất | `notification/list`, `count-unread` |
+| Hồ sơ | Công ty, vai trò, loại hợp đồng, ngày vào làm | `account/me`, `company/info` |
+
+Lưu ý:
+- **Quyền riêng tư:** danh sách người cùng đăng ký một ca có tên/số điện thoại/ảnh của đồng nghiệp, app
+  **chỉ đếm** và nhận ra ca của chính mình, không đưa các thông tin đó ra giao diện.
+- Nếu cửa hàng không cho nhân viên xem số lượng (`is_view_number_employee_work_schedule`), app không hiện số chỗ.
+- Trạng thái mới kiểm chứng được `PENDING`. iPOS chỉ cho duyệt từ đầu tuần được đăng ký, nên các
+  trạng thái khác hiển thị theo đúng tên iPOS trả về.
+- Test logic: `python -m unittest tests.test_overview -v` (không cần mạng/DB).
+
 ## 11. Tham chiếu API iPOS (đã kiểm chứng)
 
 Base URL: `https://hrmapi.ipos.vn/api/v2`

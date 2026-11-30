@@ -90,6 +90,20 @@ class IposClient:
         body = self._get("/work-schedule-config/get", {"store_id": store_id})
         return body.get("data", {})
 
+    # -- thông tin bổ sung (CHỈ ĐỌC, chỉ dữ liệu của chính người dùng) --
+    def me(self) -> dict:
+        return self._get("/account/me").get("data", {}) or {}
+
+    def company(self) -> dict:
+        return self._get("/company/info").get("data", {}) or {}
+
+    def notifications(self) -> list:
+        return self._get("/notification/list").get("data", []) or []
+
+    def unread_count(self) -> int:
+        d = self._get("/notification/count-unread").get("data")
+        return int(d) if isinstance(d, (int, float)) else 0
+
     def registered(self) -> list:
         return self._get("/work-schedule-register/list").get("data", [])
 

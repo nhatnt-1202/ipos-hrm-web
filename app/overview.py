@@ -1,0 +1,194 @@
+"""Tổng hợp thông tin từ iPOS để hiển thị trên dashboard.
+
+Chỉ ĐỌC dữ liệu của chính người dùng đang đăng nhập. Không đưa tên, số điện thoại, ảnh của đồng nghiệp
+ra ngoài: danh sách người đăng ký cùng ca chỉ được dùng để ĐẾM và để nhận ra ca của chính mình.
+"""
+from __future__ import annotations
+
+import re
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, time as dtime
+
+from .config import TZ
+from .ipos import IposClient, IposError
+from .scheduler import compute_open, parse_open_dt
+
+log = logging.getLogger("overview")
+
+WEEKDAY_LABELS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"]
+
+# Trạng thái đăng ký. Mới KIỂM CHỨNG được PENDING (iPOS chỉ cho duyệt từ đầu tuần được đăng ký);
+# các giá trị còn lại là suy đoán, nếu iPOS trả giá trị khác thì hiển thị đúng tên gốc.
+STATUS = {
+    "PENDING": ("Chờ duyệt", "info"),
+    "APPROVED": ("Đã duyệt", "ok"),
+    "REJECTED": ("Từ chối", "err"),
+    "CANCELLED": ("Đã huỷ", "off"),
+}
+ROLE_LABEL = {"OWNER": "Chủ doanh nghiệp", "MANAGER": "Quản lý", "STAFF": "Nhân viên"}
+TYPE_LABEL = {"FULLTIME": "Toàn thời gian", "PARTTIME": "Bán thời gian"}
+
+
+def _iso(dt: datetime | None) -> str | None:
+    return dt.astimezone(TZ).isoformat(timespec="seconds") if dt else None
+
+
+def _status(raw: str | None) -> dict:
+    raw = (raw or "").upper()
+    label, tone = STATUS.get(raw, (raw.title() or "Không rõ", "off"))
+    return {"code": raw, "label": label, "tone": tone}
+
+
+def _strip_tags(text: str | None) -> str:
+    return re.sub(r"<[^>]+>", "", text or "").strip()
+
+
+def _hm(t: str | None, default: str) -> tuple[int, int]:
+    try:
+        hh, mm = (int(x) for x in str(t or default).split(":")[:2])
+        return hh, mm
+    except (ValueError, TypeError):
+        hh, mm = (int(x) for x in default.split(":"))
+        return hh, mm
+
+
+# ---------------- các khối thông tin ----------------
+def window_info(store_cfg: dict, now: datetime) -> dict:
+    """Quy tắc mở đăng ký, lần mở kế tiếp, kỳ đang mở, và tuần mà kỳ đó cho đăng ký."""
+    out: dict = {"rule": None, "next_open": None, "window": None, "slot_week": None, "registrable": False}
+    if not store_cfg:
+        return out
+
+    open_wd = store_cfg.get("open_register")
+    if str(store_cfg.get("type") or "").upper() == "WEEKLY" and isinstance(open_wd, int) and 0 <= open_wd <= 6:
+        t = store_cfg.get("time_open_register") or "00:00"
+        out["rule"] = {"weekday": open_wd, "time": t[:5], "label": f"Mở {WEEKDAY_LABELS[open_wd]} lúc {t[:5]} hằng tuần"}
+
+    nxt, _ = compute_open(store_cfg, now, 0)
+    out["next_open"] = _iso(nxt)
+
+    open_dt = parse_open_dt(store_cfg)
+    close_d = store_cfg.get("date_close_check")
+    if open_dt and close_d:
+        hh, mm = _hm(store_cfg.get("time_close_register"), "23:59")
+        close_dt = datetime.fromisoformat(close_d).replace(hour=hh, minute=mm, second=59, tzinfo=TZ)
+        out["window"] = {"open": _iso(open_dt), "close": _iso(close_dt), "is_open": open_dt <= now <= close_dt}
+        out["registrable"] = out["window"]["is_open"]
+
+    # Tuần mà kỳ đăng ký này cho đăng ký = tuần của ngày mở + pre_registration_period tuần
+    ref = (open_dt.date() if open_dt else now.date())
+    ahead = store_cfg.get("pre_registration_period")
+    ahead = ahead if isinstance(ahead, int) and ahead >= 0 else 1
+    start = ref - timedelta(days=ref.weekday()) + timedelta(weeks=ahead)
+    out["slot_week"] = {"start": start.isoformat(), "end": (start + timedelta(days=6)).isoformat()}
+    return out
+
+
+def slots_from_day(day_data: dict, my_employee_id: str | None) -> list[dict]:
+    """Từ kết quả get-by-employee-v2 của 1 ngày -> danh sách ca kèm số chỗ. Chỉ đếm, không lộ thông tin người khác."""
+    shifts = []
+    for it in day_data.get("results", []) or []:
+        sd = it.get("shift_data") or {}
+        if not sd.get("id"):
+            continue
+        reg = it.get("register_employee_shift") or []
+        mx = it.get("max_employee_shift")
+        mx = mx if isinstance(mx, int) and mx > 0 else None          # 0 / None = không giới hạn
+        viewable = bool(it.get("is_view_number_employee_work_schedule", True))
+        mine = [r for r in reg if my_employee_id and r.get("id") == my_employee_id]
+        registered = len(reg) if viewable else None
+        shifts.append({
+            "shift_id": sd["id"], "name": sd.get("name"), "time_start": sd.get("time_start"), "time_end": sd.get("time_end"),
+            "max": mx, "registered": registered,
+            "left": (max(mx - registered, 0) if (mx is not None and registered is not None) else None),
+            "mine": bool(mine), "mine_status": _status(mine[0].get("status")) if mine else None,
+        })
+    return shifts
+
+
+def slots_for_week(cli: IposClient, start: date, my_employee_id: str | None) -> dict:
+    days = [start + timedelta(days=i) for i in range(7)]
+
+    def one(d: date):
+        try:
+            return d, slots_from_day(cli.register_config_by_day(d.isoformat()), my_employee_id), None
+        except IposError as e:
+            return d, [], str(e)
+
+    with ThreadPoolExecutor(max_workers=7) as ex:
+        res = list(ex.map(one, days))
+    return {
+        "start": start.isoformat(),
+        "days": {str(d.weekday()): {"date": d.isoformat(), "shifts": sh, **({"error": err} if err else {})} for d, sh, err in res},
+    }
+
+
+def registrations(rows: list[dict]) -> dict:
+    items = []
+    for r in rows:
+        try:
+            d = date.fromisoformat(str(r.get("date")))
+        except ValueError:
+            continue
+        sd = r.get("shift_data") or {}
+        items.append({"date": d.isoformat(), "weekday": d.weekday(), "shift": sd.get("name"),
+                      "time_start": sd.get("time_start"), "time_end": sd.get("time_end"), "status": _status(r.get("status"))})
+    items.sort(key=lambda x: (x["date"], x["time_start"] or ""))
+    counts: dict[str, int] = {}
+    for it in items:
+        counts[it["status"]["code"]] = counts.get(it["status"]["code"], 0) + 1
+    return {"total": len(items), "counts": counts, "items": items}
+
+
+def notifications(rows: list[dict], unread: int) -> dict:
+    out = []
+    for n in sorted(rows, key=lambda x: x.get("created_at") or 0, reverse=True)[:8]:
+        ts = n.get("created_at")
+        out.append({"title": _strip_tags(n.get("title")), "content": _strip_tags(n.get("content")),
+                    "created_at": _iso(datetime.fromtimestamp(ts, TZ)) if isinstance(ts, (int, float)) else None,
+                    "is_read": bool(n.get("is_read")), "type": n.get("type")})
+    return {"unread": unread, "items": out}
+
+
+def profile(me: dict, company: dict) -> dict:
+    ai, ei = me.get("account_info") or {}, me.get("employee_info") or {}
+    name = " ".join(x for x in [ai.get("first_name"), ai.get("middle_name"), ai.get("last_name")] if x)
+    role, typ = ei.get("role_id"), ei.get("type_id")
+    return {"name": name or None, "email": ai.get("email"),
+            "role": ROLE_LABEL.get(role, role), "type": TYPE_LABEL.get(typ, typ),
+            "status": ei.get("status"), "join_date": ei.get("join_date"), "company": company.get("name")}
+
+
+# ---------------- ghép lại ----------------
+def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
+    """Gọi iPOS song song; một phần lỗi không làm hỏng các phần khác (lỗi được ghi vào `errors`)."""
+    errors: dict[str, str] = {}
+
+    def safe(name, fn, default=None):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            log.warning("overview.%s lỗi: %s", name, e)
+            errors[name] = str(e)[:160]
+            return default
+
+    store_id = cfg.get("store_id")
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        f_me = ex.submit(safe, "profile", lambda: (cli.me(), cli.company()), ({}, {}))
+        f_notif = ex.submit(safe, "notifications", lambda: (cli.notifications(), cli.unread_count()), ([], 0))
+        f_regs = ex.submit(safe, "registrations", cli.registered, [])
+        f_store = ex.submit(safe, "window", (lambda: cli.store_config(store_id)) if store_id else (lambda: {}), {})
+        me, company = f_me.result()
+        notif_rows, unread = f_notif.result()
+        reg_rows = f_regs.result()
+        store_cfg = f_store.result()
+
+    win = window_info(store_cfg or {}, now)
+    start = date.fromisoformat(win["slot_week"]["start"]) if win["slot_week"] else (
+        now.date() - timedelta(days=now.weekday()) + timedelta(weeks=1))
+    slots = safe("slots", lambda: slots_for_week(cli, start, cli.employee_id), {"start": start.isoformat(), "days": {}})
+
+    return {"generated_at": _iso(now), "profile": profile(me, company), "window": win, "slots": slots,
+            "registrations": registrations(reg_rows), "notifications": notifications(notif_rows, unread),
+            "errors": errors}
