@@ -1,145 +1,416 @@
 {% extends "base.html" %}
-{% block title %}Bảng điều khiển — IPA{% endblock %}
+{% block title %}IPA — Đăng ký ca tự động{% endblock %}
 
-{% block nav %}
-<div class="flex items-center gap-3">
-  <span class="w-9 h-9 rounded-full bg-brand-50 text-brand-600 dark:bg-brand-500/15 grid place-items-center font-bold">{{ (acc.full_name or acc.hrm_username)[:1]|upper }}</span>
-  <div class="hidden sm:block leading-tight">
-    <div class="font-semibold text-sm">{{ acc.full_name or acc.hrm_username }}</div>
-    <div class="text-xs text-slate-400">{{ acc.hrm_username }}</div>
+{# ---------- helpers ---------- #}
+{% set short = ["T2","T3","T4","T5","T6","T7","CN"] %}
+{% set store_name = (stores | selectattr("id", "equalto", cfg.store_id) | map(attribute="store_name") | first) if cfg.store_id else None %}
+{% set store_name = store_name or cfg.store_name %}
+{% set picked_total = selected|length %}
+{% set has_err = logs[:5] | selectattr("status", "equalto", "error") | list | length > 0 %}
+{% set tc = {'ok':'badge-ok','error':'badge-err','info':'badge-info'} %}
+{% set name = acc.full_name or acc.hrm_username %}
+
+{% macro ico(n, cls="") -%}
+<svg class="{{ cls }}" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if n == "home" %}<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>
+{%- elif n == "register" %}<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18M9 15l2 2 4-4"/>
+{%- elif n == "logs" %}<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/>
+{%- elif n == "account" %}<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>
+{%- elif n == "play" %}<path d="M7 5v14l12-7z"/>
+{%- elif n == "chevron" %}<path d="m9 6 6 6-6 6"/>
+{%- elif n == "check" %}<path d="M20 6 9 17l-5-5"/>
+{%- elif n == "sliders" %}<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>
+{%- elif n == "clock" %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{%- elif n == "logout" %}<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
+{%- endif %}</svg>
+{%- endmacro %}
+
+{% macro nav_item(tab, label, icon, dot=false) -%}
+<a href="#{{ tab }}" data-nav="{{ tab }}" class="nav-item">
+  <span class="relative">{{ ico(icon) }}{% if dot %}<span class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-rose-500 dark:border-ink-900"><span class="sr-only">Có lỗi mới</span></span>{% endif %}</span>
+  <span class="nav-label">{{ label }}</span>
+</a>
+{%- endmacro %}
+
+{% macro log_row(l) -%}
+<li class="flex gap-3 px-4 py-3 sm:px-5">
+  <span class="{{ tc.get(l.status, 'badge-off') }} h-fit flex-none uppercase">{{ l.status }}</span>
+  <div class="min-w-0 flex-1">
+    <p class="break-words text-body text-slate-800 dark:text-slate-200">{{ l.message }}</p>
+    <p class="t-meta mt-0.5 tabular-nums">{{ l.run_at.strftime('%d/%m %H:%M:%S') }}</p>
   </div>
-  <form method="post" action="/logout">
-    <button class="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">Đăng xuất</button>
-  </form>
-</div>
+</li>
+{%- endmacro %}
+
+{% block head %}
+<style type="text/tailwindcss">
+  .nav-item { @apply flex min-h-[3.5rem] flex-col items-center justify-center gap-0.5 text-slate-500 transition-colors dark:text-slate-400 lg:min-h-0 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-lg lg:px-3 lg:py-2.5 lg:hover:bg-slate-100 dark:lg:hover:bg-ink-800; }
+  .nav-label { @apply text-[0.6875rem] font-medium leading-4 lg:text-sub; }
+  .js[data-tab="home"] [data-nav="home"], .js[data-tab="register"] [data-nav="register"],
+  .js[data-tab="logs"] [data-nav="logs"], .js[data-tab="account"] [data-nav="account"] { @apply text-brand-600 dark:text-brand-400 lg:bg-brand-50 dark:lg:bg-brand-500/15; }
+  .js[data-tab="home"] [data-nav="home"] .nav-label, .js[data-tab="register"] [data-nav="register"] .nav-label,
+  .js[data-tab="logs"] [data-nav="logs"] .nav-label, .js[data-tab="account"] [data-nav="account"] .nav-label { @apply font-semibold; }
+  .row-link { @apply flex min-h-[3rem] items-center justify-between gap-3 text-sub; }
+  .shift-row { @apply flex min-h-[3.5rem] cursor-pointer select-none items-center gap-3 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 transition-colors active:bg-slate-50 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:border-ink-700 dark:bg-ink-850 dark:has-[:checked]:border-brand-400 dark:has-[:checked]:bg-brand-500/15; }
+  .seg { @apply flex h-12 cursor-pointer items-center justify-center rounded-lg text-sub text-slate-600 transition-colors has-[:checked]:bg-white has-[:checked]:text-brand-700 has-[:checked]:shadow-card has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:text-slate-300 dark:has-[:checked]:bg-ink-700 dark:has-[:checked]:text-white sm:h-10; }
+  .day-pill { @apply relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center rounded-lg text-sub text-slate-600 transition-colors dark:text-slate-300; }
+  .day-pill[aria-pressed="true"] { @apply bg-brand-500 text-white; }
+  .day-pill.is-today:not([aria-pressed="true"]) { @apply text-brand-700 dark:text-brand-300; }
+</style>
 {% endblock %}
 
-{% set card = "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6 mb-5" %}
-{% set input = "w-full rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-800 focus:border-brand-500 focus:ring-brand-500" %}
+{% block root %}
 
-{% block body %}
-{% if error %}
-<div class="mb-5 flex gap-2 text-sm rounded-lg px-3.5 py-3 bg-rose-50 text-rose-600 border border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/30">{{ error }}</div>
-{% endif %}
+<!-- Điều hướng: thanh dưới (mobile) / sidebar (desktop) -->
+<nav aria-label="Điều hướng chính" class="fixed inset-x-0 bottom-0 z-30 border-t divider bg-white/95 backdrop-blur dark:bg-ink-900/95 lg:inset-y-0 lg:right-auto lg:w-60 lg:border-r lg:border-t-0 lg:px-3 lg:py-4">
+  <div class="mb-6 hidden items-center gap-3 px-3 lg:flex">
+    <span class="grid h-9 w-9 place-items-center rounded-lg bg-brand-500 text-white">{{ ico("register") }}</span>
+    <span class="leading-tight"><span class="block text-sub font-semibold text-slate-900 dark:text-slate-50">IPA</span><span class="t-meta block">Đăng ký ca tự động</span></span>
+  </div>
+  <div class="grid grid-cols-4 lg:flex lg:flex-col lg:gap-1" style="padding-bottom: env(safe-area-inset-bottom)">
+    {{ nav_item("home", "Tổng quan", "home") }}
+    {{ nav_item("register", "Đăng ký ca", "register") }}
+    {{ nav_item("logs", "Nhật ký", "logs", has_err) }}
+    {{ nav_item("account", "Tài khoản", "account") }}
+  </div>
+</nav>
 
-<!-- status -->
-<div class="{{ card }} flex items-center justify-between gap-4">
-  <div class="flex items-center gap-4">
-    <span class="w-11 h-11 rounded-xl grid place-items-center flex-none {{ 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15' if cfg.enabled else 'bg-slate-100 text-slate-400 dark:bg-slate-800' }}">
-      {% if cfg.enabled %}
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-      {% else %}
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
-      {% endif %}
-    </span>
-    <div>
-      <div class="font-bold flex items-center gap-2">Tự động đăng ký
-        {% if cfg.enabled %}<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15">ĐANG BẬT</span>
-        {% else %}<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800">ĐANG TẮT</span>{% endif %}
+<div class="lg:pl-60">
+  <!-- Header gọn -->
+  <header class="sticky top-0 z-20 border-b divider bg-white/95 backdrop-blur dark:bg-ink-900/95" style="padding-top: env(safe-area-inset-top)">
+    <div class="mx-auto flex h-14 max-w-3xl items-center justify-between gap-3 px-4 lg:max-w-5xl lg:px-8">
+      <div class="min-w-0">
+        <h1 data-tab-panel="home" class="t-title truncate">Tổng quan</h1>
+        <h1 data-tab-panel="register" class="t-title truncate">Đăng ký ca</h1>
+        <h1 data-tab-panel="logs" class="t-title truncate">Nhật ký</h1>
+        <h1 data-tab-panel="account" class="t-title truncate">Tài khoản</h1>
       </div>
-      {% if cfg.enabled and next_run %}<div class="text-xs text-slate-500 mt-0.5">⏰ Lần bắn kế tiếp: <strong>{{ next_run }}</strong></div>
-      {% elif cfg.enabled %}<div class="text-xs text-slate-500 mt-0.5">Đang chờ xác định giờ mở từ server…</div>
-      {% else %}<div class="text-xs text-slate-500 mt-0.5">Lưu cấu hình rồi bật để chạy tự động.</div>{% endif %}
+      {% if cfg.enabled %}<span class="badge-ok flex-none"><span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>Đang bật</span>
+      {% else %}<span class="badge-off flex-none"><span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span>Đang tắt</span>{% endif %}
     </div>
-  </div>
-  <form method="post" action="/toggle">
-    <button class="rounded-lg px-4 py-2 text-sm font-semibold text-white transition {{ 'bg-rose-500 hover:bg-rose-600' if cfg.enabled else 'bg-brand-500 hover:bg-brand-600 shadow-lg shadow-brand-500/30' }}">{{ 'Tắt' if cfg.enabled else 'Bật ngay' }}</button>
-  </form>
-</div>
+  </header>
 
-<!-- config -->
-<form method="post" action="/save-config" class="{{ card }}">
-  <h2 class="font-bold text-base">Cấu hình lịch đăng ký</h2>
-  <p class="text-sm text-slate-500 mt-0.5 mb-4">Chọn cửa hàng và các ca muốn đăng ký theo từng thứ.</p>
+  <main id="main" class="mx-auto max-w-3xl px-4 pt-4 lg:max-w-5xl lg:px-8 lg:pt-6" style="padding-bottom: calc(5.5rem + env(safe-area-inset-bottom))">
+    {% if error %}<div class="alert-err mb-4" role="alert">{{ error }}</div>{% endif %}
 
-  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-    <div class="sm:col-span-2">
-      <label class="block text-sm font-semibold mb-1.5">Cửa hàng</label>
-      <select name="store_id" required class="{{ input }}">
-        <option value="">— chọn cửa hàng —</option>
-        {% for s in stores %}<option value="{{ s.id }}" {% if cfg.store_id == s.id %}selected{% endif %}>{{ s.store_name }}</option>{% endfor %}
-      </select>
+    <!-- ===================== TỔNG QUAN ===================== -->
+    <div data-tab-panel="home" class="space-y-5">
+      <div>
+        <p class="text-title text-slate-900 dark:text-slate-50">Xin chào, {{ name }}</p>
+        <p class="t-caption mt-0.5 min-h-[1.25rem] capitalize" id="today-text">&nbsp;</p>
+      </div>
+
+      <!-- Thẻ nổi bật: lần chạy kế tiếp -->
+      <section class="rounded-xl bg-brand-500 p-5 text-white" aria-labelledby="next-h">
+        <p id="next-h" class="text-meta uppercase tracking-wide text-brand-100">Lần đăng ký kế tiếp</p>
+        {% if cfg.enabled and next_run %}
+          <p class="mt-1 text-display tabular-nums">{{ next_run[11:16] }}</p>
+          <p class="text-sub text-brand-100">{{ next_run[8:10] }}/{{ next_run[5:7] }}/{{ next_run[0:4] }} · {{ next_run[11:] }}</p>
+        {% elif cfg.enabled %}
+          <p class="mt-1 text-title">Đang chờ giờ mở</p>
+          <p class="text-sub text-brand-100">Server đang xác định giờ mở đăng ký từ iPOS.</p>
+        {% else %}
+          <p class="mt-1 text-title">Tự động đang tắt</p>
+          <p class="text-sub text-brand-100">Chọn ca và bật để hệ thống đăng ký giúp bạn.</p>
+        {% endif %}
+        <p class="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-caption text-brand-100">
+          <span>{{ store_name or "Chưa chọn cửa hàng" }}</span><span aria-hidden="true">·</span>
+          <span>{{ "Tuần hiện tại" if cfg.target_week == 'this' else "Tuần kế tiếp" }}</span><span aria-hidden="true">·</span>
+          <span>{{ picked_total }} ca</span>
+        </p>
+        <form method="post" action="/toggle" class="mt-4" data-toast="{{ 'Đã tắt tự động' if cfg.enabled else 'Đã bật tự động' }}" data-busy>
+          <button class="btn-light w-full">{{ 'Tắt tự động' if cfg.enabled else 'Bật tự động' }}</button>
+        </form>
+      </section>
+
+      <!-- Thao tác nhanh -->
+      <section aria-label="Thao tác nhanh" class="grid grid-cols-2 gap-3">
+        <a href="#register" class="card flex min-h-[4.5rem] items-center gap-3 px-4 py-3 active:bg-slate-50 dark:active:bg-ink-800">
+          <span class="grid h-10 w-10 flex-none place-items-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-200">{{ ico("register") }}</span>
+          <span class="text-sub text-slate-900 dark:text-slate-100">Chọn ca</span>
+        </a>
+        <button type="button" data-open="run-sheet" class="card flex min-h-[4.5rem] items-center gap-3 px-4 py-3 text-left active:bg-slate-50 dark:active:bg-ink-800">
+          <span class="grid h-10 w-10 flex-none place-items-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-200">{{ ico("play") }}</span>
+          <span class="text-sub text-slate-900 dark:text-slate-100">Chạy thử</span>
+        </button>
+      </section>
+
+      <!-- Lịch tuần -->
+      <section aria-labelledby="week-h">
+        <div class="mb-2 flex items-center justify-between">
+          <h2 id="week-h" class="t-section">Ca đã chọn trong tuần</h2>
+          <a href="#register" class="flex min-h-[2.75rem] items-center text-sub text-brand-600 dark:text-brand-400">Chỉnh sửa</a>
+        </div>
+        <ul class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden">
+          {% for wd in range(7) %}
+          <li data-wd="{{ wd }}" class="week-row flex items-start gap-3 px-4 py-3 data-[today=true]:bg-brand-50 dark:data-[today=true]:bg-brand-500/10">
+            <div class="w-16 flex-none pt-0.5">
+              <span class="block text-sub text-slate-900 dark:text-slate-100">{{ short[wd] }}</span>
+              <span class="today-tag t-meta hidden text-brand-600 dark:text-brand-400">Hôm nay</span>
+            </div>
+            <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
+              {% set ns = namespace(n=0) %}
+              {% for s in grid.get(wd, []) if (wd, s.shift_id) in selected %}
+                {% set ns.n = ns.n + 1 %}
+                <span class="badge-info"><span class="font-semibold">{{ s.name }}</span><span class="tabular-nums opacity-80">{{ s.time_start }}–{{ s.time_end }}</span></span>
+              {% endfor %}
+              {% if ns.n == 0 %}<span class="t-caption">Không đăng ký</span>{% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+      </section>
+
+      <!-- Hoạt động gần đây -->
+      <section aria-labelledby="recent-h">
+        <div class="mb-2 flex items-center justify-between">
+          <h2 id="recent-h" class="t-section">Hoạt động gần đây</h2>
+          <a href="#logs" class="flex min-h-[2.75rem] items-center text-sub text-brand-600 dark:text-brand-400">Xem tất cả</a>
+        </div>
+        {% if logs %}
+        <ul class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden">{% for l in logs[:3] %}{{ log_row(l) }}{% endfor %}</ul>
+        {% else %}
+        <div class="card px-4 py-6 text-center"><p class="t-caption">Chưa có hoạt động nào.</p></div>
+        {% endif %}
+      </section>
     </div>
-    <div>
-      <label class="block text-sm font-semibold mb-1.5">Đăng ký cho</label>
-      <select name="target_week" class="{{ input }}">
-        <option value="this" {% if cfg.target_week == 'this' %}selected{% endif %}>Tuần hiện tại</option>
-        <option value="next" {% if cfg.target_week != 'this' %}selected{% endif %}>Tuần kế tiếp</option>
-      </select>
-    </div>
-  </div>
 
-  <label class="block text-sm font-semibold mt-5 mb-2">Chọn ca theo thứ</label>
-  <div class="space-y-2.5">
-    {% for wd in range(7) %}
-      <div class="flex flex-col sm:flex-row gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-        <div class="w-20 flex-none font-bold text-sm pt-1.5">{{ weekday_labels[wd] }}</div>
-        <div class="flex flex-wrap gap-2">
-          {% set shifts = grid.get(wd, []) %}
-          {% if shifts %}
-            {% for s in shifts %}
-              <label class="group inline-flex items-center gap-2 cursor-pointer select-none rounded-full border px-3 py-1.5 text-sm font-semibold transition
-                border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-brand-400
-                has-[:checked]:bg-brand-50 has-[:checked]:border-brand-500 has-[:checked]:text-brand-700
-                dark:has-[:checked]:bg-brand-500/15 dark:has-[:checked]:text-brand-100">
-                <input type="checkbox" name="pick" value="{{ wd }}|{{ s.shift_id }}|{{ s.name }}" class="sr-only" {% if (wd, s.shift_id) in selected %}checked{% endif %}>
-                <span class="w-4 h-4 rounded-full border-[1.5px] border-slate-300 dark:border-slate-600 grid place-items-center flex-none text-white
-                  group-has-[:checked]:bg-brand-500 group-has-[:checked]:border-brand-500">
-                  <svg class="opacity-0 group-has-[:checked]:opacity-100" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-                </span>
-                <span>{{ s.name }}</span>
-                <span class="text-xs font-medium text-slate-400">{{ s.time_start }}–{{ s.time_end }}</span>
-              </label>
+    <!-- ===================== ĐĂNG KÝ CA ===================== -->
+    <form data-tab-panel="register" method="post" action="/save-config" data-toast="Đã lưu cấu hình" data-busy id="config-form">
+      <div class="space-y-5">
+        <section class="card card-pad space-y-4">
+          <div>
+            <label for="store_id" class="t-label mb-1.5 block">Cửa hàng</label>
+            <select id="store_id" name="store_id" required class="input">
+              <option value="">Chọn cửa hàng</option>
+              {% for s in stores %}<option value="{{ s.id }}" {% if cfg.store_id == s.id %}selected{% endif %}>{{ s.store_name }}</option>{% endfor %}
+            </select>
+          </div>
+          <fieldset>
+            <legend class="t-label mb-1.5">Đăng ký cho</legend>
+            <div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-ink-800">
+              <label class="seg"><input type="radio" name="target_week" value="this" class="sr-only" {% if cfg.target_week == 'this' %}checked{% endif %}>Tuần hiện tại</label>
+              <label class="seg"><input type="radio" name="target_week" value="next" class="sr-only" {% if cfg.target_week != 'this' %}checked{% endif %}>Tuần kế tiếp</label>
+            </div>
+          </fieldset>
+        </section>
+
+        <section aria-labelledby="shifts-h">
+          <div class="mb-2 flex items-baseline justify-between">
+            <h2 id="shifts-h" class="t-section">Chọn ca theo thứ</h2>
+            <span class="t-meta" aria-live="polite"><span id="picked-total">{{ picked_total }}</span> ca đã chọn</span>
+          </div>
+
+          <!-- Dải chọn thứ (mobile) -->
+          <div id="day-strip" class="card mb-3 flex gap-1 p-1 lg:hidden" role="group" aria-label="Chọn thứ">
+            {% for wd in range(7) %}
+            <button type="button" class="day-pill" data-day="{{ wd }}" aria-pressed="false" aria-label="{{ weekday_labels[wd] }}">
+              <span>{{ short[wd] }}</span>
+              <span class="mt-1 h-1.5 w-1.5 rounded-full bg-current opacity-0" data-dot="{{ wd }}"></span>
+            </button>
             {% endfor %}
-          {% else %}<span class="text-sm text-slate-400 pt-1.5">— không có ca —</span>{% endif %}
+          </div>
+
+          <div class="space-y-4 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0">
+            {% for wd in range(7) %}
+            <div data-daygroup="{{ wd }}" class="card card-pad lg:!block">
+              <div class="mb-3 flex items-center justify-between">
+                <h3 class="t-section">{{ weekday_labels[wd] }}</h3>
+                <span class="t-meta"><span data-count="{{ wd }}">0</span> ca</span>
+              </div>
+              {% set shifts = grid.get(wd, []) %}
+              {% if shifts %}
+              <div class="space-y-2">
+                {% for s in shifts %}
+                <label class="shift-row">
+                  <input type="checkbox" name="pick" value="{{ wd }}|{{ s.shift_id }}|{{ s.name }}" data-wd="{{ wd }}" class="sr-only" {% if (wd, s.shift_id) in selected %}checked{% endif %}>
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate text-sub text-slate-900 dark:text-slate-100">{{ s.name }}</span>
+                    <span class="t-caption block tabular-nums">{{ s.time_start }} – {{ s.time_end }}</span>
+                  </span>
+                  <span class="check grid h-6 w-6 flex-none place-items-center rounded-full border border-slate-300 text-white dark:border-ink-700" aria-hidden="true">{{ ico("check", "check-ico opacity-0") }}</span>
+                </label>
+                {% endfor %}
+              </div>
+              {% else %}<p class="t-caption py-2">Không có ca trong ngày này.</p>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </section>
+
+        <button type="button" data-open="adv-sheet" class="card flex min-h-[3.5rem] w-full items-center justify-between gap-3 px-4 text-left">
+          <span class="flex items-center gap-3 text-sub text-slate-900 dark:text-slate-100">{{ ico("sliders", "text-slate-500") }}Tuỳ chọn canh giờ</span>
+          {{ ico("chevron", "text-slate-400") }}
+        </button>
+      </div>
+
+      <!-- Thanh hành động cố định, nằm trên thanh điều hướng -->
+      <div class="fixed inset-x-0 z-20 border-t divider bg-white/95 px-4 py-3 backdrop-blur dark:bg-ink-900/95 lg:static lg:mt-5 lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:backdrop-blur-none" style="bottom: calc(4rem + env(safe-area-inset-bottom))" data-save-bar>
+        <div class="mx-auto flex max-w-3xl gap-3 lg:max-w-none lg:justify-end">
+          <button type="button" data-open="run-sheet" class="btn-secondary flex-none">{{ ico("play", "h-4 w-4") }}Chạy thử</button>
+          <button type="submit" class="btn-primary flex-1 lg:flex-none lg:px-8">Lưu cấu hình</button>
         </div>
       </div>
-    {% endfor %}
-  </div>
 
-  <details class="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
-    <summary class="cursor-pointer text-sm font-semibold text-slate-500">Tuỳ chọn nâng cao (canh giờ)</summary>
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
-      <div><label class="block text-sm font-semibold mb-1.5">Đăng nhập trước (giây)</label><input type="number" name="lead_seconds" value="{{ cfg.lead_seconds or 90 }}" min="10" max="600" class="{{ input }}"></div>
-      <div><label class="block text-sm font-semibold mb-1.5">Thử lại trong (giây)</label><input type="number" name="retry_window_seconds" value="{{ cfg.retry_window_seconds or 120 }}" min="5" max="600" class="{{ input }}"></div>
-      <div><label class="block text-sm font-semibold mb-1.5">Nhịp thử lại (ms)</label><input type="number" name="retry_interval_ms" value="{{ cfg.retry_interval_ms or 400 }}" min="100" max="5000" class="{{ input }}"></div>
-    </div>
-    <p class="text-xs text-slate-400 mt-2">Server tự đọc giờ mở từ iPOS và bắn đúng giây; các số trên chỉ để tinh chỉnh.</p>
-  </details>
+      <!-- Bottom sheet: tuỳ chọn nâng cao (input vẫn thuộc form) -->
+      <dialog id="adv-sheet" class="sheet" aria-labelledby="adv-h">
+        <div class="space-y-4 px-5 pb-5 pt-4">
+          <div class="flex items-start justify-between gap-3">
+            <div><h2 id="adv-h" class="t-section">Tuỳ chọn canh giờ</h2>
+            <p class="t-caption mt-0.5">Server tự đọc giờ mở từ iPOS và chạy đúng giây; các giá trị này chỉ để tinh chỉnh.</p></div>
+          </div>
+          <div><label for="lead_seconds" class="t-label mb-1.5 block">Đăng nhập trước (giây)</label><input id="lead_seconds" type="number" inputmode="numeric" name="lead_seconds" value="{{ cfg.lead_seconds or 90 }}" min="10" max="600" class="input tabular-nums"></div>
+          <div><label for="retry_window_seconds" class="t-label mb-1.5 block">Thử lại trong (giây)</label><input id="retry_window_seconds" type="number" inputmode="numeric" name="retry_window_seconds" value="{{ cfg.retry_window_seconds or 120 }}" min="5" max="600" class="input tabular-nums"></div>
+          <div><label for="retry_interval_ms" class="t-label mb-1.5 block">Nhịp thử lại (ms)</label><input id="retry_interval_ms" type="number" inputmode="numeric" name="retry_interval_ms" value="{{ cfg.retry_interval_ms or 400 }}" min="100" max="5000" class="input tabular-nums"></div>
+          <button type="button" data-close class="btn-primary w-full">Xong</button>
+        </div>
+      </dialog>
+    </form>
 
-  <div class="flex flex-wrap gap-3 mt-6">
-    <button type="submit" class="rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold px-5 py-2.5 shadow-lg shadow-brand-500/30 transition">💾 Lưu cấu hình</button>
-    <button type="submit" formaction="/run-now" class="rounded-lg border border-slate-300 dark:border-slate-700 font-semibold px-5 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition">▶ Chạy thử ngay</button>
-  </div>
-</form>
+    <!-- ===================== NHẬT KÝ ===================== -->
+    <div data-tab-panel="logs" class="space-y-3">
+      <div class="flex items-center justify-between">
+        <p class="t-caption">30 hoạt động gần nhất</p>
+        <a href="/dashboard#logs" class="btn-secondary h-11 px-4 sm:h-9">Làm mới</a>
+      </div>
+      {% if logs %}
+      <ul class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden">{% for l in logs %}{{ log_row(l) }}{% endfor %}</ul>
+      {% else %}
+      <div class="card px-6 py-12 text-center">
+        <span class="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-400 dark:bg-ink-800">{{ ico("logs") }}</span>
+        <p class="text-sub text-slate-900 dark:text-slate-100">Chưa có nhật ký</p>
+        <p class="t-caption mt-1">Bấm “Chạy thử” để kiểm tra cấu hình.</p>
+      </div>
+      {% endif %}
+    </div>
 
-<!-- logs -->
-<div class="{{ card }} mb-0">
-  <h2 class="font-bold text-base mb-3">Nhật ký hoạt động</h2>
-  {% if logs %}
-    <div class="overflow-x-auto">
-    <table class="w-full text-sm">
-      <thead><tr class="text-left text-xs uppercase tracking-wide text-slate-400 border-b border-slate-200 dark:border-slate-800">
-        <th class="py-2.5 px-2 font-semibold">Thời gian</th><th class="py-2.5 px-2 font-semibold">Trạng thái</th><th class="py-2.5 px-2 font-semibold">Nội dung</th></tr></thead>
-      <tbody>
-      {% for l in logs %}
-        <tr class="border-b border-slate-100 dark:border-slate-800/60 last:border-0">
-          <td class="py-2.5 px-2 text-slate-400 whitespace-nowrap">{{ l.run_at.strftime('%d/%m %H:%M:%S') }}</td>
-          <td class="py-2.5 px-2">
-            {% set tc = {'ok':'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15','error':'bg-rose-50 text-rose-600 dark:bg-rose-500/15','info':'bg-brand-50 text-brand-600 dark:bg-brand-500/15'} %}
-            <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold uppercase {{ tc.get(l.status,'bg-slate-100 text-slate-500') }}">{{ l.status }}</span>
-          </td>
-          <td class="py-2.5 px-2">{{ l.message }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+    <!-- ===================== TÀI KHOẢN ===================== -->
+    <div data-tab-panel="account" class="space-y-5">
+      <section class="card card-pad flex items-center gap-4">
+        <span class="grid h-14 w-14 flex-none place-items-center rounded-full bg-brand-50 text-title text-brand-700 dark:bg-brand-500/15 dark:text-brand-200" aria-hidden="true">{{ name[:1]|upper }}</span>
+        <div class="min-w-0">
+          <p class="t-section truncate">{{ name }}</p>
+          <p class="t-caption truncate">{{ acc.hrm_username }}</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="work-h">
+        <h2 id="work-h" class="t-section mb-2">Thông tin đăng ký</h2>
+        <dl class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden text-body">
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Cửa hàng</dt><dd class="min-w-0 text-right text-slate-900 dark:text-slate-100">{{ store_name or "Chưa chọn" }}</dd></div>
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Đăng ký cho</dt><dd class="text-slate-900 dark:text-slate-100">{{ "Tuần hiện tại" if cfg.target_week == 'this' else "Tuần kế tiếp" }}</dd></div>
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Số ca đã chọn</dt><dd class="text-slate-900 dark:text-slate-100">{{ picked_total }}</dd></div>
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Tự động</dt><dd>{% if cfg.enabled %}<span class="badge-ok">Đang bật</span>{% else %}<span class="badge-off">Đang tắt</span>{% endif %}</dd></div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="set-h">
+        <h2 id="set-h" class="t-section mb-2">Cài đặt</h2>
+        <dl class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden text-body">
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Đăng nhập trước</dt><dd class="tabular-nums text-slate-900 dark:text-slate-100">{{ cfg.lead_seconds or 90 }} giây</dd></div>
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Thử lại trong</dt><dd class="tabular-nums text-slate-900 dark:text-slate-100">{{ cfg.retry_window_seconds or 120 }} giây</dd></div>
+          <div class="flex justify-between gap-4 px-4 py-3.5"><dt class="t-caption">Nhịp thử lại</dt><dd class="tabular-nums text-slate-900 dark:text-slate-100">{{ cfg.retry_interval_ms or 400 }} ms</dd></div>
+        </dl>
+      </section>
+
+      <form method="post" action="/logout">
+        <button class="btn-danger w-full">{{ ico("logout", "h-5 w-5") }}Đăng xuất</button>
+      </form>
     </div>
-  {% else %}
-    <div class="text-center text-slate-400 py-8">
-      <svg class="mx-auto mb-2 opacity-50" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
-      <div>Chưa có nhật ký. Bấm <strong>Chạy thử ngay</strong> để kiểm tra.</div>
-    </div>
-  {% endif %}
+  </main>
 </div>
+
+<!-- Bottom sheet: xác nhận chạy thử (form riêng, tránh bấm nhầm) -->
+<dialog id="run-sheet" class="sheet" aria-labelledby="run-h">
+  <form method="post" action="/run-now" class="space-y-4 px-5 pb-5 pt-4" data-toast="Đã gửi lệnh chạy thử" data-busy>
+    <div>
+      <h2 id="run-h" class="t-section">Chạy thử ngay?</h2>
+      <p class="t-body mt-1">Hệ thống sẽ đăng ký ca ngay bây giờ theo cấu hình <strong class="font-medium">đã lưu</strong>, không chờ giờ mở. Nếu vừa chỉnh ca, hãy lưu trước.</p>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <button type="button" data-close class="btn-secondary">Huỷ</button>
+      <button type="submit" class="btn-primary">Chạy ngay</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite" class="pointer-events-none fixed inset-x-4 z-40 mx-auto hidden max-w-sm rounded-lg bg-slate-900 px-4 py-3 text-center text-sub text-white shadow-pop dark:bg-slate-100 dark:text-slate-900" style="bottom: calc(5rem + env(safe-area-inset-bottom))"></div>
+
+<script>
+(function () {
+  var root = document.documentElement, tabs = ['home','register','logs','account'];
+  var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
+
+  /* Tabs */
+  function save(t) { try { sessionStorage.setItem('ipa_tab', t); } catch (e) {} }
+  save(root.getAttribute('data-tab'));
+  window.addEventListener('hashchange', function () {
+    var h = location.hash.slice(1);
+    if (tabs.indexOf(h) > -1) { root.setAttribute('data-tab', h); save(h); window.scrollTo(0, 0); }
+  });
+
+  /* Ngày hôm nay */
+  var now = new Date(), wdToday = (now.getDay() + 6) % 7;
+  var t = document.getElementById('today-text');
+  if (t) t.textContent = now.toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' });
+  $$('.week-row').forEach(function (r) {
+    if (+r.dataset.wd === wdToday) { r.dataset.today = 'true'; r.querySelector('.today-tag').classList.remove('hidden'); }
+  });
+
+  /* Dải chọn thứ + đếm ca */
+  var pills = $$('[data-day]'), groups = $$('[data-daygroup]');
+  function showDay(d) {
+    groups.forEach(function (g) { g.hidden = g.dataset.daygroup !== String(d); });
+    pills.forEach(function (p) { p.setAttribute('aria-pressed', p.dataset.day === String(d)); });
+  }
+  function recount() {
+    var total = 0;
+    for (var d = 0; d < 7; d++) {
+      var n = $$('input[name=pick][data-wd="' + d + '"]:checked').length; total += n;
+      var c = document.querySelector('[data-count="' + d + '"]'); if (c) c.textContent = n;
+      var dot = document.querySelector('[data-dot="' + d + '"]'); if (dot) dot.style.opacity = n ? 1 : 0;
+    }
+    var pt = document.getElementById('picked-total'); if (pt) pt.textContent = total;
+  }
+  pills.forEach(function (p) {
+    if (+p.dataset.day === wdToday) p.classList.add('is-today');
+    p.addEventListener('click', function () { showDay(p.dataset.day); });
+  });
+  showDay(wdToday); recount();
+  $$('input[name=pick]').forEach(function (i) { i.addEventListener('change', recount); });
+
+  /* Bottom sheet */
+  $$('[data-open]').forEach(function (b) {
+    b.addEventListener('click', function () { var d = document.getElementById(b.dataset.open); if (d && d.showModal) d.showModal(); });
+  });
+  $$('[data-close]').forEach(function (b) { b.addEventListener('click', function () { b.closest('dialog').close(); }); });
+  $$('dialog').forEach(function (d) {
+    d.addEventListener('click', function (e) { if (e.target === d) d.close(); });
+  });
+
+  /* Phản hồi: trạng thái đang xử lý + toast sau khi tải lại */
+  $$('form[data-busy]').forEach(function (f) {
+    f.addEventListener('submit', function (e) {
+      if (f.dataset.sent) { e.preventDefault(); return; }
+      f.dataset.sent = '1';
+      var b = e.submitter; if (b) { b.textContent = 'Đang xử lý…'; b.classList.add('opacity-70'); }
+      try { if (f.dataset.toast) sessionStorage.setItem('ipa_toast', f.dataset.toast); } catch (x) {}
+    });
+  });
+  window.addEventListener('pageshow', function () { $$('form[data-sent]').forEach(function (f) { delete f.dataset.sent; }); });
+  try {
+    var msg = sessionStorage.getItem('ipa_toast');
+    if (msg) {
+      sessionStorage.removeItem('ipa_toast');
+      var el = document.getElementById('toast'); el.textContent = msg; el.classList.remove('hidden');
+      setTimeout(function () { el.classList.add('hidden'); }, 2800);
+    }
+  } catch (e) {}
+})();
+</script>
+<style>
+  .shift-row:has(:checked) .check { background: #4f46e5; border-color: #4f46e5; }
+  .shift-row:has(:checked) .check-ico { opacity: 1; }
+  .check-ico { width: 14px; height: 14px; stroke-width: 3; }
+</style>
 {% endblock %}
