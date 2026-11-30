@@ -24,3 +24,6 @@ apk/
 
 # Logs / tạm
 *.log
+
+# Ghi chú cá nhân chứa secret - KHÔNG commit
+ops/
