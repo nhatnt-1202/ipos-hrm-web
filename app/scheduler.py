@@ -3,8 +3,10 @@ Lập lịch tự đăng ký ca, canh tới GIÂY.
 
 Cơ chế:
   - Planner chạy lúc khởi động + định kỳ (và khi user bật/lưu cấu hình): với mỗi cấu hình
-    đang bật, đăng nhập đọc giờ mở đăng ký từ server (date_open_check + time_open_register),
-    rồi đặt một job "fire" trước giờ mở `lead_seconds` giây.
+    đang bật, đăng nhập đọc cấu hình đăng ký của cửa hàng từ iPOS rồi tính LẦN MỞ KẾ TIẾP
+    theo quy tắc lặp hằng tuần của iPOS (type=WEEKLY: open_register = thứ, time_open_register
+    = giờ), không phụ thuộc kỳ đăng ký hiện tại. Sau đó đặt job "fire" trước giờ mở
+    `lead_seconds` giây. Nếu iPOS không trả quy tắc tuần thì dùng date_open_check làm dự phòng.
   - Job fire: đăng nhập sẵn, chờ chính xác tới giây mở, rồi bắn request đăng ký và thử lại
     liên tục trong `retry_window_seconds` tới khi đủ ca.
 
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 import time
 import logging
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, time as dtime
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -32,10 +34,12 @@ def start() -> None:
     if _sched:
         return
     _sched = BackgroundScheduler(timezone=TZ)
-    # planner: lúc khởi động (sau 5s) + mỗi 3 giờ để cập nhật giờ mở theo server
+    # planner định kỳ: mỗi 3 giờ đọc lại cấu hình iPOS (phòng khi công ty đổi thứ/giờ mở)
     _sched.add_job(plan_all, "interval", hours=3, id="planner",
-                   next_run_time=datetime.now(TZ) + timedelta(seconds=5),
                    max_instances=1, coalesce=True)
+    # lúc khởi động (sau 5s): lập lịch + "bắt kịp" nếu vừa lỡ giờ mở (vd server khởi động lại)
+    _sched.add_job(plan_all, "date", run_date=datetime.now(TZ) + timedelta(seconds=5),
+                   kwargs={"catchup": True}, id="planner-startup")
     _sched.start()
     log.info("Scheduler đã khởi động.")
 
@@ -59,6 +63,48 @@ def parse_open_dt(store_cfg: dict) -> datetime | None:
         return None
 
 
+def _hhmm(t) -> tuple[int, int] | None:
+    try:
+        hh, mm = (int(x) for x in str(t).split(":")[:2])
+    except (ValueError, TypeError):
+        return None
+    return (hh, mm) if 0 <= hh < 24 and 0 <= mm < 60 else None
+
+
+def next_open_from_rule(store_cfg: dict, now: datetime, grace: int = 0) -> datetime | None:
+    """Lần mở đăng ký kế tiếp theo quy tắc lặp hằng tuần của iPOS (type=WEEKLY).
+
+    open_register = thứ mở (0=T2 ... 6=CN), time_open_register = giờ mở (HH:MM).
+    Lấy lần xuất hiện của quy tắc trong tuần hiện tại; nếu đã qua quá `grace` giây thì sang tuần sau.
+    (`grace` > 0 để "bắt kịp" khi vừa lỡ giờ mở trong vài chục giây.)"""
+    if str(store_cfg.get("type") or "").upper() != "WEEKLY":
+        return None
+    try:
+        wd = int(store_cfg.get("open_register"))
+    except (TypeError, ValueError):
+        return None
+    hm = _hhmm(store_cfg.get("time_open_register") or "00:00")
+    if not 0 <= wd <= 6 or hm is None:
+        return None
+    now = now.astimezone(TZ)
+    monday = now.date() - timedelta(days=now.weekday())
+    cand = datetime.combine(monday + timedelta(days=wd), dtime(*hm), tzinfo=TZ)
+    if cand < now - timedelta(seconds=grace):
+        cand += timedelta(days=7)
+    return cand
+
+
+def compute_open(store_cfg: dict, now: datetime, grace: int = 0) -> tuple[datetime | None, str]:
+    """(giờ mở kế tiếp, nguồn). Ưu tiên quy tắc tuần; dự phòng date_open_check nếu còn ở tương lai."""
+    rule = next_open_from_rule(store_cfg, now, grace)
+    if rule:
+        return rule, "quy tắc tuần của iPOS"
+    dt = parse_open_dt(store_cfg)
+    if dt and dt >= now - timedelta(seconds=grace):
+        return dt, "date_open_check"
+    return None, ""
+
+
 def target_dates(items: list[dict], target_week: str) -> list[tuple[str, str, str]]:
     """-> [(shift_id, shift_name, 'YYYY-MM-DD')]"""
     today = datetime.now(TZ).date()
@@ -77,7 +123,7 @@ def target_dates(items: list[dict], target_week: str) -> list[tuple[str, str, st
 
 
 # ---------- planner ----------
-def plan_all() -> None:
+def plan_all(catchup: bool = False) -> None:
     try:
         rows = db.enabled_configs()
     except Exception as e:  # noqa: BLE001
@@ -86,34 +132,38 @@ def plan_all() -> None:
     log.info("Planner: %d cấu hình đang bật.", len(rows))
     for row in rows:
         try:
-            _plan_one(row)
+            _plan_one(row, catchup=catchup)
         except Exception as e:  # noqa: BLE001
             log.warning("plan cho %s lỗi: %s", row.get("hrm_username"), e)
 
 
-def _plan_one(row: dict) -> None:
+_running: set[str] = set()   # account đang trong job fire (tránh lập lịch chồng)
+
+
+def _plan_one(row: dict, catchup: bool = False) -> None:
     account_id = str(row["account_id"])
+    if account_id in _running:
+        return
     cli = IposClient()
     cli.login(row["hrm_username"], decrypt(row["hrm_password_enc"]))
     store_cfg = cli.store_config(row["store_id"])
     if not store_cfg.get("is_register_work_schedule"):
         log.info("%s: chi nhánh chưa bật cho đăng ký — bỏ qua.", row["hrm_username"])
         return
-    open_dt = parse_open_dt(store_cfg)
-    if not open_dt:
-        log.info("%s: chưa có giờ mở.", row["hrm_username"])
-        return
     now = datetime.now(TZ)
-    fire_at = open_dt - timedelta(seconds=int(row["lead_seconds"]))
-    # nếu giờ mở đã qua trong vòng retry_window thì vẫn thử ngay; nếu qua lâu rồi thì chờ chu kỳ sau
-    if open_dt < now - timedelta(seconds=int(row["retry_window_seconds"])):
-        log.info("%s: cửa sổ mở (%s) đã qua, chờ chu kỳ sau.", row["hrm_username"], open_dt)
+    grace = int(row["retry_window_seconds"]) if catchup else 0
+    open_dt, src = compute_open(store_cfg, now, grace)
+    if not open_dt:
+        log.info("%s: chưa xác định được giờ mở (type=%s, open_register=%s, time=%s).",
+                 row["hrm_username"], store_cfg.get("type"), store_cfg.get("open_register"),
+                 store_cfg.get("time_open_register"))
         return
+    fire_at = open_dt - timedelta(seconds=int(row["lead_seconds"]))
     run_at = max(fire_at, now + timedelta(seconds=1))
     sched().add_job(fire, "date", run_date=run_at, args=[account_id],
                     id=f"fire-{account_id}", replace_existing=True,
                     misfire_grace_time=3600, coalesce=True)
-    log.info("%s: hẹn bắn lúc %s (mở %s).", row["hrm_username"], run_at, open_dt)
+    log.info("%s: hẹn bắn lúc %s (mở %s, theo %s).", row["hrm_username"], run_at, open_dt, src)
 
 
 def plan_account(account_id: str) -> str:
@@ -142,30 +192,51 @@ def _row_for(account_id: str) -> dict | None:
 
 # ---------- fire (canh tới giây) ----------
 def fire(account_id: str, wait: bool = True) -> None:
+    _running.add(account_id)
+    try:
+        row = _do_fire(account_id, wait)
+    finally:
+        _running.discard(account_id)
+    # lập lịch cho lần mở kế tiếp (sau khi bỏ cờ _running)
+    if row:
+        try:
+            _plan_one(row)
+        except Exception:  # noqa: BLE001
+            log.exception("Không lập lịch được lần mở kế tiếp")
+
+
+def _do_fire(account_id: str, wait: bool = True) -> dict | None:
     row = _row_for(account_id)
     if not row:
         log.info("fire %s: cấu hình không còn bật.", account_id)
-        return
+        return None
     user = row["hrm_username"]
     try:
         cli = IposClient()
         cli.login(user, decrypt(row["hrm_password_enc"]))
     except IposError as e:
         db.add_log(account_id, "error", f"Đăng nhập lỗi: {e}")
-        return
+        return row
 
     store_id = row["store_id"]
     items = row["items"] if isinstance(row["items"], list) else []
-    targets = target_dates(items, row["target_week"])
-    if not targets:
+    if not items:
         db.add_log(account_id, "info", "Không có ca nào trong lịch.")
-        return
+        return row
 
     # chờ chính xác tới giây mở
     if wait:
-        open_dt = parse_open_dt(cli.store_config(store_id))
+        open_dt, _src = compute_open(cli.store_config(store_id), datetime.now(TZ),
+                                     grace=int(row["retry_window_seconds"]))
         if open_dt:
             _precise_sleep_until(open_dt)
+
+    # Tuần mục tiêu phải tính TỪ THỜI ĐIỂM MỞ (sau khi chờ), không phải lúc job bắt đầu chờ:
+    # vd mở 0h Thứ 2, job chạy 23:58 Chủ nhật -> "tuần kế tiếp" phải tính từ Thứ 2.
+    targets = target_dates(items, row["target_week"])
+    if not targets:
+        db.add_log(account_id, "info", "Không có ca nào trong lịch.")
+        return row
 
     window = int(row["retry_window_seconds"])
     interval = int(row["retry_interval_ms"]) / 1000.0
@@ -191,11 +262,7 @@ def fire(account_id: str, wait: bool = True) -> None:
             db.add_log(account_id, "error", f"Thất bại: {name or sid} ({locals().get('last','hết thời gian')})", d, sid)
 
     db.add_log(account_id, "info", f"Xong: {len(done)}/{len(targets)} ca.")
-    # lập lịch cho chu kỳ kế tiếp
-    try:
-        _plan_one(row)
-    except Exception:  # noqa: BLE001
-        pass
+    return row
 
 
 def _precise_sleep_until(target: datetime) -> None:

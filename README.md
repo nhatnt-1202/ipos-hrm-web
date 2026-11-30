@@ -59,7 +59,7 @@ Trình duyệt ──► FastAPI (web + API)
                    └─ APScheduler (chạy trong cùng tiến trình web)
                          • planner (mỗi 3 giờ + lúc khởi động + khi user bật/lưu):
                              với mỗi cấu hình đang bật → đăng nhập iPOS, đọc giờ mở
-                             (date_open_check + time_open_register) → hẹn job "fire"
+                             (quy tắc tuần: open_register + time_open_register) → hẹn job "fire"
                              trước giờ mở `lead_seconds` giây.
                          • fire (đúng giờ):
                              1) đăng nhập sẵn
@@ -69,9 +69,17 @@ Trình duyệt ──► FastAPI (web + API)
                              5) ghi nhật ký + lập lịch cho chu kỳ kế tiếp
 ```
 
-**Giờ mở lấy từ đâu?** App gọi `GET /work-schedule-config/get?store_id=...` của iPOS, server trả
-`date_open_check` (ngày mở) + `time_open_register` (giờ mở). Ví dụ công ty mở "0h Thứ 5 hàng tuần"
-→ server trả `date_open_check = <thứ 5 gần nhất>`, `time = 00:00`. Tool đọc và canh đúng mốc đó.
+**Giờ mở lấy từ đâu?** Không hard-code thứ hay giờ nào. App gọi
+`GET /work-schedule-config/get?store_id=...` của iPOS và đọc **quy tắc lặp hằng tuần** của cửa hàng:
+`type = WEEKLY`, `open_register` (thứ mở, `0=T2 … 6=CN`) và `time_open_register` (giờ mở `HH:MM`).
+Từ đó tool **tự tính lần mở kế tiếp** (lần xuất hiện của quy tắc trong tuần này, hoặc tuần sau nếu đã qua)
+và đặt job `fire` trước đó `lead_seconds` giây. Mỗi cửa hàng có thể có quy tắc riêng.
+
+- Ví dụ "0h Thứ 5 hằng tuần" → `open_register=3`, `time=00:00` → tool bắn vào 00:00 mỗi Thứ 5.
+- Công ty đổi thứ/giờ mở trên iPOS → tool tự theo ở lần đọc kế tiếp (planner đọc lại mỗi 3 giờ).
+- Dự phòng: nếu iPOS không trả quy tắc tuần (loại khác `WEEKLY`), dùng `date_open_check` khi nó còn ở tương lai.
+- **Tuần mục tiêu** (`this`/`next`) được tính **tại thời điểm mở**, không phải lúc job bắt đầu chờ.
+  Ví dụ mở 0h Thứ 2: job chạy 23:58 Chủ nhật nhưng "tuần kế tiếp" tính từ Thứ 2.
 
 ---
 
@@ -261,7 +269,7 @@ Base URL: `https://hrmapi.ipos.vn/api/v2`
 | Việc | Request |
 |------|---------|
 | Đăng nhập | `POST /account/login` — **form-urlencoded** `username`,`password` → `access_token` (Bearer JWT ~15 ngày, chứa `employee_id`, `company_id`) |
-| Giờ mở đăng ký (cửa hàng) | `GET /work-schedule-config/get?store_id=...` → `date_open_check`, `time_open_register`, `date_close_check`, `is_register_work_schedule` |
+| Giờ mở đăng ký (cửa hàng) | `GET /work-schedule-config/get?store_id=...` → `type`, `open_register` (thứ), `time_open_register` (giờ), `date_open_check`, `date_close_check`, `is_register_work_schedule` |
 | Ca có thể đăng ký (theo NV) | `GET /work-schedule-config/get-by-employee-v2?date_in=YYYY-MM-DD` → `results[].shift_data` |
 | Danh sách cửa hàng | `GET /store/list` |
 | Ca đã đăng ký | `GET /work-schedule-register/list` |
@@ -301,8 +309,9 @@ Mã số thứ trong tuần của iPOS: `0=T2, 1=T3, 2=T4, 3=T5, 4=T6, 5=T7, 6=C
 ## 14. Giới hạn & lưu ý
 
 - **Chạy 1 instance** để scheduler không bắn trùng.
-- Giờ mở đăng ký đọc từ iPOS mỗi khi planner chạy (mỗi 3 giờ + lúc bật/lưu). Nếu công ty đổi giờ
-  sát giờ mở, có thể lệch — khi đó dùng **Chạy thử ngay** hoặc đợi planner cập nhật.
+- Quy tắc giờ mở đọc từ iPOS mỗi khi planner chạy (mỗi 3 giờ + lúc bật/lưu). Nếu công ty đổi thứ/giờ
+  mở sát giờ mở, có thể lệch — khi đó dùng **Chạy thử ngay** hoặc đợi planner cập nhật.
+- Chỉ hiểu quy tắc `type = WEEKLY`. Nếu iPOS dùng kiểu lặp khác, tool dùng `date_open_check` làm dự phòng.
 - Tool chỉ thao tác trên **tài khoản của chính người dùng**; không chia sẻ token/mật khẩu.
 - Hãy kiểm tra quy định công ty: nếu ca theo kiểu "ai nhanh người đó được", cân nhắc công bằng
   với đồng nghiệp.
