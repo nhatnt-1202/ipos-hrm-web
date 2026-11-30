@@ -6,6 +6,7 @@ Không cần mạng/DB: dùng dữ liệu mẫu có cấu trúc giống phản h
 """
 import json
 import unittest
+import unittest.mock
 from datetime import date, datetime
 
 from app import overview as ov
@@ -214,6 +215,59 @@ class Build(unittest.TestCase):
         d = ov.build(self.FakeClient(), {}, at(2026, 11, 30, 15))
         self.assertIsNone(d["window"]["next_open"])
         self.assertEqual(d["slots"]["start"], "2026-12-07")                        # dự phòng: tuần sau
+
+
+class WeekPlan(unittest.TestCase):
+    """Tuần mà các ca đã chọn sẽ được đăng ký: 'Đăng ký ngay' (từ hôm nay) và tự động (từ ngày MỞ đăng ký)."""
+
+    NOW = at(2026, 11, 30, 15)                      # Thứ 2 30/11
+    OPEN = "2026-12-07T00:00:00+07:00"              # lần mở kế tiếp (Thứ 2 07/12)
+
+    def test_tuan_ke_tiep(self):
+        p = ov.week_plan({"target_week": "next"}, self.OPEN, self.NOW)
+        self.assertEqual(p["now"], {"start": "2026-12-07", "end": "2026-12-13"})      # đăng ký ngay: tuần sau hôm nay
+        self.assertEqual((p["auto"]["start"], p["auto"]["end"]), ("2026-12-14", "2026-12-20"))   # tự động: tuần sau tuần mở
+        self.assertEqual(p["auto"]["open"], self.OPEN)
+
+    def test_tuan_hien_tai(self):
+        p = ov.week_plan({"target_week": "this"}, self.OPEN, self.NOW)
+        self.assertEqual(p["now"], {"start": "2026-11-30", "end": "2026-12-06"})
+        self.assertEqual(p["auto"]["start"], "2026-12-07")                              # tuần chứa ngày mở
+
+    def test_mac_dinh_la_tuan_ke_tiep(self):
+        for cfg in ({}, {"target_week": None}, {"target_week": "bậy"}):
+            self.assertEqual(ov.week_plan(cfg, self.OPEN, self.NOW)["target_week"], "next")
+
+    def test_chua_co_gio_mo_thi_khong_co_ke_hoach_tu_dong(self):
+        p = ov.week_plan({"target_week": "next"}, None, self.NOW)
+        self.assertIsNone(p["auto"])
+        self.assertEqual(p["now"]["start"], "2026-12-07")
+
+    def test_mo_thu_5_tuan_ke_tiep_la_tuan_sau_tuan_chua_ngay_mo(self):
+        p = ov.week_plan({"target_week": "next"}, "2026-12-03T00:00:00+07:00", self.NOW)   # mở Thứ 5 03/12
+        self.assertEqual(p["auto"]["start"], "2026-12-07")
+
+    def test_chu_nhat_van_dung_tuan(self):
+        p = ov.week_plan({"target_week": "next"}, self.OPEN, at(2026, 12, 6, 23, 59))       # Chủ nhật 06/12
+        self.assertEqual(p["now"]["start"], "2026-12-07")
+
+    def test_dung_chung_logic_voi_viec_dang_ky_that(self):
+        from datetime import date
+        from app import scheduler as S
+        for tw in ("this", "next"):
+            for ref in (date(2026, 11, 30), date(2026, 12, 6), date(2026, 12, 7), date(2026, 12, 13)):
+                start = S.target_week_start(tw, ref)
+                self.assertEqual(start.weekday(), 0)                                    # luôn là Thứ 2
+        # target_dates (dùng khi đăng ký thật) phải ra đúng các ngày của tuần mà week_plan hiển thị
+        with unittest.mock.patch("app.scheduler.datetime") as dt:
+            dt.now.return_value = self.NOW
+            days = S.target_dates([{"weekday": 0, "shift_id": "a"}, {"weekday": 6, "shift_id": "b"}], "next")
+        self.assertEqual([d for _, _, d in days], ["2026-12-07", "2026-12-13"])
+
+    def test_build_co_week_plan(self):
+        d = ov.build(Build.FakeClient(), {"store_id": "s1", "target_week": "next"}, self.NOW)
+        self.assertEqual(d["week_plan"]["now"]["start"], "2026-12-07")
+        self.assertEqual(d["week_plan"]["auto"]["start"], "2026-12-14")
 
 
 class Endpoint(unittest.TestCase):

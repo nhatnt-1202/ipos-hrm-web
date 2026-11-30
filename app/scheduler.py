@@ -105,12 +105,18 @@ def compute_open(store_cfg: dict, now: datetime, grace: int = 0) -> tuple[dateti
     return None, ""
 
 
+def target_week_start(target_week: str, ref: date) -> date:
+    """Thứ 2 của tuần sẽ đăng ký, tính từ ngày tham chiếu `ref`.
+
+    'this' = tuần chứa `ref`; 'next' (mặc định) = tuần kế tiếp. `ref` là THỜI ĐIỂM ĐĂNG KÝ: hôm nay với
+    'Đăng ký ngay', còn tự động thì là ngày MỞ đăng ký (xem fire(): tuần mục tiêu tính sau khi chờ tới giờ mở)."""
+    monday = ref - timedelta(days=ref.weekday())
+    return monday + timedelta(days=7) if target_week != "this" else monday
+
+
 def target_dates(items: list[dict], target_week: str) -> list[tuple[str, str, str]]:
     """-> [(shift_id, shift_name, 'YYYY-MM-DD')]"""
-    today = datetime.now(TZ).date()
-    monday = today - timedelta(days=today.weekday())
-    if target_week == "next":
-        monday += timedelta(days=7)
+    monday = target_week_start(target_week, datetime.now(TZ).date())
     out = []
     for it in items:
         try:

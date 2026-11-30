@@ -251,6 +251,10 @@ rồi chạy `schema.sql` trong SQL Editor. Không cần sửa code.
 1. Mở web → **đăng nhập** bằng tài khoản iPOS HRM.
 2. Vào tab **Đăng ký ca**: chọn **cửa hàng** (chỉ hiện nơi bạn đang làm việc), chọn **tuần**
    (hiện tại / kế tiếp), rồi tick các **ca theo thứ**. Mỗi ca hiện số chỗ còn lại.
+   Các ca bạn chọn là **mẫu theo thứ** (T2, T3…), không gắn với một ngày cụ thể. Tuần được đăng ký thật sự ghi rõ ở
+   tab Tổng quan, mục "Ca đã chọn trong tuần": khi **tự động chạy** là tuần tính từ ngày mở đăng ký, khi bấm
+   **Đăng ký ngay** là tuần tính từ hôm nay (ví dụ hôm nay 30/11, iPOS mở Thứ 2 07/12, chọn "Tuần kế tiếp":
+   đăng ký ngay → 07/12–13/12, tự động → 14/12–20/12).
 3. Chọn một trong hai nút:
    - **Đăng ký tự động**: lưu lựa chọn và bật tự động. Hệ thống tự đăng ký đúng giờ mở đăng ký của iPOS
      (toast báo lần bắn kế tiếp). Khi đã bật, nút đổi thành **Cập nhật tự động**.

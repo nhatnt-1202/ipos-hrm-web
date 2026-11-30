@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, time as dtime
 
 from .config import TZ
 from .ipos import IposClient, IposError
-from .scheduler import compute_open, parse_open_dt
+from .scheduler import compute_open, parse_open_dt, target_week_start
 
 log = logging.getLogger("overview")
 
@@ -164,6 +164,20 @@ def profile(me: dict, company: dict) -> dict:
             "status": ei.get("status"), "join_date": ei.get("join_date"), "company": company.get("name")}
 
 
+def week_plan(cfg: dict, next_open_iso: str | None, now: datetime) -> dict:
+    """Tuần mà các ca đã chọn sẽ được đăng ký: khi 'Đăng ký ngay' và khi tự động chạy (lúc mở đăng ký kế tiếp)."""
+    tw = "this" if cfg.get("target_week") == "this" else "next"
+
+    def span(ref: date) -> dict:
+        start = target_week_start(tw, ref)
+        return {"start": start.isoformat(), "end": (start + timedelta(days=6)).isoformat()}
+
+    auto = None
+    if next_open_iso:
+        auto = {**span(datetime.fromisoformat(next_open_iso).astimezone(TZ).date()), "open": next_open_iso}
+    return {"target_week": tw, "now": span(now.date()), "auto": auto}
+
+
 # ---------------- ghép lại ----------------
 def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
     """Gọi iPOS song song; một phần lỗi không làm hỏng các phần khác (lỗi được ghi vào `errors`)."""
@@ -194,5 +208,6 @@ def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
     slots = safe("slots", lambda: slots_for_week(cli, start, cli.employee_id), {"start": start.isoformat(), "days": {}})
 
     return {"generated_at": _iso(now), "profile": profile(me, company), "window": win, "slots": slots,
+            "week_plan": week_plan(cfg, win.get("next_open"), now),
             "registrations": registrations(reg_rows), "notifications": notifications(notif_rows),
             "errors": errors}

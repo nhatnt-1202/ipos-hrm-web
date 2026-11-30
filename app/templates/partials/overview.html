@@ -73,15 +73,33 @@
     return sec;
   }
 
-  function regRow(it) {
-    return h('li', 'flex items-center justify-between gap-3 px-4 py-2.5', [
-      h('div', 'min-w-0', [
-        h('p', 'truncate text-sub text-slate-900 dark:text-slate-100', [(it.shift || 'Ca') + ' ' + (it.time_start || '') + '–' + (it.time_end || '')]),
-        h('p', 't-caption', [SH[it.weekday] + ' ' + fmtDate(it.date)])
-      ]),
-      badge(it.status.label, it.status.tone)
+  /* Ca đã đăng ký: nhóm theo NGÀY, mỗi ngày một dòng với các nhãn ca (cùng kiểu "Ca đã chọn trong tuần") */
+  function todayStr() { var n = new Date(); return n.getFullYear() + '-' + pad(n.getMonth() + 1) + '-' + pad(n.getDate()); }   // giờ địa phương, không phải UTC
+  function groupByDate(items) {
+    var order = [], map = {};
+    items.forEach(function (it) { if (!map[it.date]) { map[it.date] = []; order.push(it.date); } map[it.date].push(it); });
+    return order.map(function (d) { return [d, map[d]]; });
+  }
+  function regChip(it) {
+    var st = it.status || { label: '', tone: 'off' };
+    return h('span', TONE[st.tone] || TONE.off, [
+      h('span', 'font-semibold', [it.shift || 'Ca']),
+      h('span', 'tabular-nums opacity-80', [(it.time_start || '') + '–' + (it.time_end || '')]),
+      // "Chờ duyệt" là mặc định nên chỉ đọc cho trình đọc màn hình; trạng thái khác ghi rõ chữ (không chỉ dựa vào màu)
+      st.tone === 'info' ? h('span', 'sr-only', [', ' + st.label]) : h('span', 'opacity-80', ['· ' + st.label])
     ]);
   }
+  function regDayRow(group, today) {
+    var date = group[0], items = group[1], isToday = date === today;
+    return h('li', 'flex items-start gap-3 px-4 py-3' + (isToday ? ' bg-brand-50 dark:bg-brand-500/10' : ''), [
+      h('div', 'w-16 flex-none pt-0.5', [
+        h('span', 'block text-sub text-slate-900 dark:text-slate-100', [SH[items[0].weekday]]),
+        h('span', 't-meta block' + (isToday ? ' text-brand-600 dark:text-brand-400' : ''), [isToday ? 'Hôm nay' : fmtDate(date)])
+      ]),
+      h('div', 'flex min-w-0 flex-1 flex-wrap gap-1.5', items.map(regChip))
+    ]);
+  }
+  var DAYS_SHOWN = 7;
   function cardRegs(d) {
     var r = d.registrations || { total: 0, counts: {}, items: [] };
     var sec = h('section', '', []);
@@ -94,17 +112,17 @@
     r.items.forEach(function (it) { if (!seen[it.status.code]) { seen[it.status.code] = it.status; } });
     Object.keys(r.counts).forEach(function (k) { sum.appendChild(badge(seen[k].label + ' · ' + r.counts[k], seen[k].tone)); });
     sec.appendChild(sum);
-    var today = new Date().toISOString().slice(0, 10);
+    var today = todayStr();
     var upcoming = r.items.filter(function (it) { return it.date >= today; });
-    var list = (upcoming.length ? upcoming : r.items);
-    var ul = h('ul', 'card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden', list.slice(0, 5).map(regRow));
-    sec.appendChild(ul);
-    if (list.length > 5) {
-      var more = h('ul', 'card mt-2 divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden', list.slice(5).map(regRow));
-      var det = h('details', 'mt-2', [
-        h('summary', 'flex min-h-[2.75rem] cursor-pointer items-center text-sub text-brand-600 dark:text-brand-400', ['Xem thêm ' + (list.length - 5) + ' ca']), more
-      ]);
-      sec.appendChild(det);
+    var groups = groupByDate(upcoming.length ? upcoming : r.items);       // chỉ ngày hôm nay trở đi; nếu không còn thì hiện tất cả
+    var LIST = 'card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden';
+    sec.appendChild(h('ul', LIST, groups.slice(0, DAYS_SHOWN).map(function (g) { return regDayRow(g, today); })));
+    if (groups.length > DAYS_SHOWN) {
+      var rest = groups.slice(DAYS_SHOWN);
+      sec.appendChild(h('details', 'mt-2', [
+        h('summary', 'flex min-h-[2.75rem] cursor-pointer items-center text-sub text-brand-600 dark:text-brand-400', ['Xem thêm ' + rest.length + ' ngày']),
+        h('ul', 'card mt-2 ' + LIST.replace('card ', ''), rest.map(function (g) { return regDayRow(g, today); }))
+      ]));
     }
     return sec;
   }
@@ -143,6 +161,19 @@
     var box = h('div', 'space-y-5', [cardWindow(d), cardRegs(d)]); box.id = 'ov-home'; box.setAttribute('data-injected', '1');
     var hero = home.querySelector('section[aria-labelledby="next-h"]');
     if (hero && hero.parentNode === home) hero.insertAdjacentElement('afterend', box); else home.insertBefore(box, home.children[1] || null);
+  }
+
+  /* ---------- "Ca đã chọn trong tuần": ghi rõ sẽ đăng ký TUẦN NÀO ---------- */
+  function mountWeekPlan(d) {
+    var old = document.getElementById('ov-week-note'); if (old) old.remove();
+    var wp = d.week_plan, title = document.getElementById('week-h');
+    if (!wp || !title || !title.parentNode) return;
+    var lines = [];
+    if (wp.auto) lines.push('Khi tự động chạy (mở đăng ký ' + fmtDT(wp.auto.open) + '): tuần ' + fmtDate(wp.auto.start) + ' – ' + fmtDate(wp.auto.end));
+    lines.push('Khi bấm Đăng ký ngay: tuần ' + fmtDate(wp.now.start) + ' – ' + fmtDate(wp.now.end));
+    var note = h('div', 'mb-2 space-y-0.5', lines.map(function (t) { return h('p', 't-caption', [t]); }));
+    note.id = 'ov-week-note'; note.setAttribute('data-injected', '1');
+    title.parentNode.insertAdjacentElement('afterend', note);
   }
 
   /* ---------- số chỗ ở tab Đăng ký ca ---------- */
@@ -229,7 +260,7 @@
     state.loading = true;
     return fetch(API + (force ? '?refresh=1' : ''), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
       .then(function (r) { if (!r.ok) throw new Error(r.status === 401 ? 'Phiên đăng nhập đã hết hạn.' : 'Máy chủ trả lỗi ' + r.status); return r.json(); })
-      .then(function (d) { state.data = d; mountHome(d); mountSlots(d); mountNotifications(d); mountAccount(d); tick(); })
+      .then(function (d) { state.data = d; mountHome(d); mountWeekPlan(d); mountSlots(d); mountNotifications(d); mountAccount(d); tick(); })
       .catch(function (e) { if (!state.data) showError(e.message); })
       .then(function () { state.loading = false; });
   }
