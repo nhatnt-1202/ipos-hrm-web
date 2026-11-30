@@ -1,13 +1,13 @@
 {# Làm mới dữ liệu mỗi khi đổi tab (và khi quay lại trang), KHÔNG tải lại cả trang.
    1) Lấy /dashboard?fast=1 (chỉ đọc DB, rất nhanh) rồi "vá" vào trang đang mở: thanh trạng thái, thanh điều hướng,
-      tab Tổng quan, Nhật ký, Tài khoản. Vá theo từng phần tử nên các nút/hộp thoại đang hoạt động vẫn giữ nguyên.
+      tab Tổng quan và Tài khoản (gồm cả Nhật ký). Vá theo từng phần tử nên các nút/hộp thoại đang hoạt động vẫn giữ nguyên.
    2) Gọi lại dữ liệu iPOS (số chỗ, ca đã đăng ký, thông báo, hồ sơ) qua window.ipaOverview.
    Tab Đăng ký ca (form chọn ca) KHÔNG bị vá để không mất lựa chọn đang chọn dở. #}
 <script>
 (function () {
   'use strict';
   var MIN_GAP = 700, running = false, last = 0, lastOverview = 0, failedOnce = false;
-  var PANELS = ['home', 'logs', 'account'];          // tab chỉ chứa dữ liệu từ server -> vá được
+  var PANELS = ['home', 'account'];            // tab chỉ chứa dữ liệu từ server -> vá được
   var SKIP_IDS = { 'today-text': 1 };                // phần tử do JS của trang tự điền
 
   /* ---------- vá DOM ---------- */
@@ -102,6 +102,12 @@
   }
 
   window.addEventListener('hashchange', refresh);                              // đổi tab
+  /* liên kết có data-scroll="id": mở tab rồi cuộn tới mục đó (dashboard.js tự cuộn lên đầu khi đổi tab nên đợi một chút) */
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('[data-scroll]'); if (!a) return;
+    var id = a.getAttribute('data-scroll');
+    setTimeout(function () { var el = document.getElementById(id); if (el) el.scrollIntoView({ block: 'start' }); }, 120);
+  });
   Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (a) {
     a.addEventListener('click', refresh);                                      // bấm lại đúng tab đang mở cũng làm mới
   });

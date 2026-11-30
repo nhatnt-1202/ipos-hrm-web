@@ -42,10 +42,17 @@
     var el = h('div', 'pointer-events-auto flex cursor-pointer items-start gap-3 rounded-xl px-4 py-3 text-sub text-white shadow-pop ' + STYLE[type].bg,
       [icon(type), h('p', 'min-w-0 flex-1 break-words', [msg]), opts.go ? h('span', 'flex-none text-meta underline underline-offset-2', ['Xem']) : null]);
     el.setAttribute('role', type === 'err' ? 'alert' : 'status');
-    el.addEventListener('click', function () { if (opts.go) location.hash = '#' + opts.go; hide(); });
+    el.addEventListener('click', function () { if (opts.go) goTo(opts.go); hide(); });
     box.appendChild(el); box.hidden = false;
     clearTimeout(timer);
     if (HIDE_MS[type] && !window.__IPA_TOAST_STICKY) timer = setTimeout(hide, HIDE_MS[type]);
+  }
+  /* Đích khi bấm toast. 'logs' = mục Nhật ký trong tab Tài khoản (không còn tab riêng). */
+  var TARGETS = { logs: ['account', 'logs-section'] };
+  function goTo(name) {
+    var t = TARGETS[name] || [name];
+    location.hash = '#' + t[0];
+    if (t[1]) setTimeout(function () { var el = document.getElementById(t[1]); if (el) el.scrollIntoView({ block: 'start' }); }, 120);
   }
   window.ipaToast = show;
 
@@ -67,7 +74,7 @@
     var t0 = Date.now();
     show('run', 'Đang đăng ký trên iPOS…');
     function next() {
-      if (Date.now() - t0 > 90000) return show('warn', 'Chưa nhận được kết quả. Hãy xem tab Nhật ký.', { go: 'logs' });
+      if (Date.now() - t0 > 90000) return show('warn', 'Chưa nhận được kết quả. Hãy xem Nhật ký trong tab Tài khoản.', { go: 'logs' });
       setTimeout(poll, 2000);
     }
     function poll() {

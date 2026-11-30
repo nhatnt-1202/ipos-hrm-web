@@ -51,10 +51,10 @@
   .nav-label { @apply text-[0.6875rem] font-medium leading-4 lg:text-sub; }
   .js[data-tab="home"] [data-nav="home"], .js[data-tab="register"] [data-nav="register"],
   .js[data-tab="schedule"] [data-nav="schedule"], .js[data-tab="notifications"] [data-nav="notifications"],
-  .js[data-tab="logs"] [data-nav="logs"], .js[data-tab="account"] [data-nav="account"] { @apply text-brand-600 dark:text-brand-400 lg:bg-brand-50 dark:lg:bg-brand-500/15; }
+  .js[data-tab="account"] [data-nav="account"] { @apply text-brand-600 dark:text-brand-400 lg:bg-brand-50 dark:lg:bg-brand-500/15; }
   .js[data-tab="home"] [data-nav="home"] .nav-label, .js[data-tab="register"] [data-nav="register"] .nav-label,
   .js[data-tab="schedule"] [data-nav="schedule"] .nav-label, .js[data-tab="notifications"] [data-nav="notifications"] .nav-label,
-  .js[data-tab="logs"] [data-nav="logs"] .nav-label, .js[data-tab="account"] [data-nav="account"] .nav-label { @apply font-semibold; }
+  .js[data-tab="account"] [data-nav="account"] .nav-label { @apply font-semibold; }
   .seg-btn { @apply flex h-12 cursor-pointer items-center justify-center rounded-lg px-2 text-center text-sub text-slate-600 transition-colors aria-pressed:bg-white aria-pressed:text-brand-700 aria-pressed:shadow-card focus-visible:ring-2 focus-visible:ring-brand-500 dark:text-slate-300 dark:aria-pressed:bg-ink-700 dark:aria-pressed:text-white sm:h-10; }
   .row-link { @apply flex min-h-[3rem] items-center justify-between gap-3 text-sub; }
   .shift-row { @apply flex min-h-[3.5rem] cursor-pointer select-none items-center gap-3 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 transition-colors active:bg-slate-50 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500 dark:border-ink-700 dark:bg-ink-850 dark:has-[:checked]:border-brand-400 dark:has-[:checked]:bg-brand-500/15; }
@@ -73,13 +73,12 @@
     <span class="grid h-9 w-9 place-items-center rounded-lg bg-brand-500 text-white">{{ ico("register") }}</span>
     <span class="leading-tight"><span class="block text-sub font-semibold text-slate-900 dark:text-slate-50">IPA</span><span class="t-meta block">Đăng ký ca tự động</span></span>
   </div>
-  <div class="grid grid-cols-6 lg:flex lg:flex-col lg:gap-1" style="padding-bottom: env(safe-area-inset-bottom)">
+  <div class="grid grid-cols-5 lg:flex lg:flex-col lg:gap-1" style="padding-bottom: env(safe-area-inset-bottom)">
     {{ nav_item("home", "Tổng quan", "home") }}
     {{ nav_item("register", "Đăng ký ca", "register") }}
     {{ nav_item("schedule", "Lịch ca", "calendar") }}
     {{ nav_item("notifications", "Thông báo", "bell") }}
-    {{ nav_item("logs", "Nhật ký", "logs", has_err) }}
-    {{ nav_item("account", "Tài khoản", "account") }}
+    {{ nav_item("account", "Tài khoản", "account", has_err) }}
   </div>
 </nav>
 
@@ -92,7 +91,6 @@
         <h1 data-tab-panel="register" class="t-title truncate">Đăng ký ca</h1>
         <h1 data-tab-panel="schedule" class="t-title truncate">Lịch làm việc</h1>
         <h1 data-tab-panel="notifications" class="t-title truncate">Thông báo</h1>
-        <h1 data-tab-panel="logs" class="t-title truncate">Nhật ký</h1>
         <h1 data-tab-panel="account" class="t-title truncate">Tài khoản</h1>
       </div>
       {% if cfg.enabled %}<span class="badge-ok flex-none"><span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>Đang bật</span>
@@ -133,18 +131,6 @@
         </form>
       </section>
 
-      <!-- Thao tác nhanh -->
-      <section aria-label="Thao tác nhanh" class="grid grid-cols-2 gap-3">
-        <a href="#register" class="card flex min-h-[4.5rem] items-center gap-3 px-4 py-3 active:bg-slate-50 dark:active:bg-ink-800">
-          <span class="grid h-10 w-10 flex-none place-items-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-200">{{ ico("register") }}</span>
-          <span class="text-sub text-slate-900 dark:text-slate-100">Chọn ca</span>
-        </a>
-        <button type="button" data-open="run-sheet" class="card flex min-h-[4.5rem] items-center gap-3 px-4 py-3 text-left active:bg-slate-50 dark:active:bg-ink-800">
-          <span class="grid h-10 w-10 flex-none place-items-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-200">{{ ico("play") }}</span>
-          <span class="text-sub text-slate-900 dark:text-slate-100">Đăng ký ngay</span>
-        </button>
-      </section>
-
       <!-- Lịch tuần -->
       <section aria-labelledby="week-h">
         <div class="mb-2 flex items-center justify-between">
@@ -175,7 +161,7 @@
       <section aria-labelledby="recent-h">
         <div class="mb-2 flex items-center justify-between">
           <h2 id="recent-h" class="t-section">Hoạt động gần đây</h2>
-          <a href="#logs" class="flex min-h-[2.75rem] items-center text-sub text-brand-600 dark:text-brand-400">Xem tất cả</a>
+          <a href="#account" data-scroll="logs-section" class="flex min-h-[2.75rem] items-center text-sub text-brand-600 dark:text-brand-400">Xem tất cả</a>
         </div>
         {% if logs %}
         <ul class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden">{% for l in logs[:3] %}{{ log_row(l) }}{% endfor %}</ul>
@@ -292,24 +278,6 @@
       </dialog>
     </form>
 
-    <!-- ===================== NHẬT KÝ ===================== -->
-    <div data-tab-panel="logs" class="space-y-3">
-      <div class="flex items-center justify-between">
-        <p class="t-caption">30 hoạt động gần nhất</p>
-        <a href="/dashboard#logs" class="btn-secondary h-11 px-4 sm:h-9">Làm mới</a>
-      </div>
-      {% if logs %}
-      <ul class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden">{% for l in logs %}{{ log_row(l) }}{% endfor %}</ul>
-      {% else %}
-      <div class="card px-6 py-12 text-center">
-        <span class="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-400 dark:bg-ink-800">{{ ico("logs") }}</span>
-        <p class="text-sub text-slate-900 dark:text-slate-100">Chưa có nhật ký</p>
-        <p class="t-caption mt-1">Kết quả mỗi lần đăng ký sẽ hiện ở đây.</p>
-      </div>
-      {% endif %}
-    </div>
-
-    <!-- ===================== TÀI KHOẢN ===================== -->
     <!-- ===================== LỊCH LÀM VIỆC (nội dung do partials/overview.html điền) ===================== -->
     <div data-tab-panel="schedule" id="sched-panel" class="space-y-4">
       <p class="t-caption">Đang tải lịch làm việc từ iPOS…</p>
@@ -320,6 +288,7 @@
       <p class="t-caption" id="notif-loading">Đang tải thông báo từ iPOS…</p>
     </div>
 
+    <!-- ===================== TÀI KHOẢN (gồm Nhật ký hoạt động) ===================== -->
     <div data-tab-panel="account" class="space-y-5">
       <section class="card card-pad flex items-center gap-4">
         <span class="grid h-14 w-14 flex-none place-items-center rounded-full bg-brand-50 text-title text-brand-700 dark:bg-brand-500/15 dark:text-brand-200" aria-hidden="true">{{ name[:1]|upper }}</span>
@@ -360,6 +329,23 @@
         </form>
       </section>
 
+      <section id="logs-section" aria-labelledby="logs-h" class="scroll-mt-20">
+        <div class="mb-2 flex items-center justify-between">
+          <h2 id="logs-h" class="t-section">Nhật ký hoạt động</h2>
+          <a href="/dashboard#account" class="flex min-h-[2.75rem] items-center text-sub text-brand-600 dark:text-brand-400">Làm mới</a>
+        </div>
+        {% if logs %}
+        <ul class="card divide-y divide-slate-200 dark:divide-ink-800 overflow-hidden">{% for l in logs %}{{ log_row(l) }}{% endfor %}</ul>
+        <p class="t-caption mt-2">Hiển thị tối đa 30 hoạt động gần nhất.</p>
+        {% else %}
+        <div class="card px-6 py-10 text-center">
+          <span class="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-400 dark:bg-ink-800">{{ ico("logs") }}</span>
+          <p class="text-sub text-slate-900 dark:text-slate-100">Chưa có nhật ký</p>
+          <p class="t-caption mt-1">Kết quả mỗi lần đăng ký sẽ hiện ở đây.</p>
+        </div>
+        {% endif %}
+      </section>
+
       <form method="post" action="/logout">
         <button class="btn-danger w-full">{{ ico("logout", "h-5 w-5") }}Đăng xuất</button>
       </form>
@@ -367,25 +353,11 @@
   </main>
 </div>
 
-<!-- Bottom sheet: xác nhận đăng ký ngay các ca đã lưu (form riêng, tránh bấm nhầm) -->
-<dialog id="run-sheet" class="sheet" aria-labelledby="run-h">
-  <form method="post" action="/run-now" class="space-y-4 px-5 pb-5 pt-4" data-busy>
-    <div>
-      <h2 id="run-h" class="t-section">Đăng ký ngay?</h2>
-      <p class="t-body mt-1">Hệ thống sẽ đăng ký các ca <strong class="font-medium">đã lưu</strong> lên iPOS ngay bây giờ, không chờ giờ mở và không cần bật tự động. Muốn đổi ca, hãy chọn lại ở tab Đăng ký ca.</p>
-    </div>
-    <div class="grid grid-cols-2 gap-3">
-      <button type="button" data-close class="btn-secondary">Huỷ</button>
-      <button type="submit" class="btn-primary">Đăng ký ngay</button>
-    </div>
-  </form>
-</dialog>
-
 {% include "partials/toast.html" %}
 
 <script>
 (function () {
-  var root = document.documentElement, tabs = ['home','register','schedule','notifications','logs','account'];
+  var root = document.documentElement, tabs = ['home','register','schedule','notifications','account'];
   var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
 
   /* Tabs */

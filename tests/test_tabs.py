@@ -27,8 +27,8 @@ class TabWiring(unittest.TestCase):
     def test_hai_danh_sach_tab_giong_nhau(self):
         a, b = tab_list(BASE), tab_list(DASH)
         self.assertEqual(a, b, "tab ở base.html và dashboard.html phải khớp (thứ tự cũng khớp)")
-        self.assertGreaterEqual(len(a), 6)
-        self.assertIn("schedule", a)
+        self.assertEqual(a, ["home", "register", "schedule", "notifications", "account"])
+        self.assertNotIn("logs", a, "Nhật ký không còn là tab riêng (nằm trong tab Tài khoản)")
 
     def test_moi_tab_du_cac_manh(self):
         for tab in tab_list(DASH):
@@ -43,6 +43,10 @@ class TabWiring(unittest.TestCase):
         n = len(re.findall(r'\{\{ nav_item\(', DASH))
         self.assertEqual(n, len(tab_list(DASH)))
         self.assertIn(f"grid grid-cols-{n} ", DASH)
+
+    def test_khong_con_dau_vet_cua_tab_nhat_ky(self):
+        for needle in ('data-tab-panel="logs"', 'nav_item("logs"', '[data-tab="logs"]', 'href="#logs"'):
+            self.assertNotIn(needle, DASH + BASE, needle)
 
     def test_panel_lich_ca_do_partial_dien(self):
         self.assertIn('id="sched-panel"', DASH)
@@ -65,6 +69,121 @@ class Base(unittest.TestCase):
     def page(self, **cfg):
         self.db.get_config.return_value = {"enabled": False, "store_id": "s1", "items": [], "target_week": "next", **cfg}
         return self.client.get("/dashboard").text
+
+
+class PageStructure(Base):
+    """Cấu trúc trang: chống lỗi 'sót mảnh template' (vd để lại một <ul> hoặc </div> thừa ngoài mọi panel)."""
+
+    def render(self):
+        from datetime import datetime
+        self.db.get_logs.return_value = [{"run_at": datetime(2026, 11, 30, 16, i), "status": "ok", "message": f"nhật ký {i}"} for i in range(5)]
+        return self.page(requires_approval=True)
+
+    def test_moi_con_truc_tiep_cua_main_la_mot_panel_tab(self):
+        from html.parser import HTMLParser
+
+        class P(HTMLParser):
+            def __init__(self):
+                super().__init__(); self.in_main = False; self.depth = 0; self.kids = []
+
+            VOID = {"br", "hr", "img", "input", "meta", "link"}
+
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if tag == "main":
+                    self.in_main, self.depth = True, 0; return
+                if not self.in_main or tag in self.VOID:
+                    return
+                if self.depth == 0:
+                    self.kids.append((tag, a.get("data-tab-panel"), a.get("role")))
+                self.depth += 1
+
+            def handle_endtag(self, tag):
+                if tag == "main":
+                    self.in_main = False; return
+                if self.in_main and tag not in self.VOID:
+                    self.depth -= 1
+
+        p = P(); p.feed(self.render())
+        stray = [k for k in p.kids if not k[1] and k[2] != "alert"]
+        self.assertEqual(stray, [], f"có phần tử nằm ngoài mọi panel tab: {stray}")
+        self.assertEqual([k[1] for k in p.kids if k[1]], ["home", "register", "schedule", "notifications", "account"])
+
+    def test_the_mo_dong_can_bang(self):
+        body = re.sub(r"<script.*?</script>|<style.*?</style>|<!--.*?-->", "", self.render(), flags=re.S)
+        for tag in ("div", "section", "dialog", "form", "ul", "nav", "header", "main"):
+            self.assertEqual(len(re.findall(rf"<{tag}\b", body)), len(re.findall(rf"</{tag}>", body)), f"<{tag}> mở/đóng lệch")
+
+    def test_nhat_ky_chi_xuat_hien_dung_cho(self):
+        h = self.render()
+        rows = re.findall(r"nhật ký \d", h)
+        self.assertEqual(len(rows), 3 + 5, "Tổng quan 3 dòng gần đây + tab Tài khoản đủ 5 dòng, không được nhiều hơn")
+
+    def test_khong_con_thao_tac_nhanh_o_tong_quan(self):
+        h = self.render()
+        for gone in ('aria-label="Thao tác nhanh"', 'data-open="run-sheet"', 'id="run-sheet"'):
+            self.assertNotIn(gone, h, gone)
+        home = re.search(r'<div data-tab-panel="home".*?<form data-tab-panel="register"', h, re.S).group(0)
+        self.assertNotRegex(home, r">\s*Chọn ca\s*<", "thẻ 'Chọn ca' ở Tổng quan đã bỏ")
+        self.assertNotRegex(home, r">\s*Đăng ký ngay\s*<", "thẻ 'Đăng ký ngay' ở Tổng quan đã bỏ")
+        self.assertIn(">Chỉnh sửa<", home, "liên kết 'Chỉnh sửa' của khối Ca đã chọn trong tuần vẫn còn")
+
+    def test_dang_ky_ngay_van_con_o_tab_dang_ky_ca(self):
+        h = self.render()
+        self.assertIn('id="now-open"', h)
+        self.assertIn('formaction="/register-now"', h)
+        self.assertIn('formaction="/auto-register"', h)
+
+
+class LogsInAccount(Base):
+    """Nhật ký hoạt động nằm trong tab Tài khoản, các liên kết trỏ tới đó."""
+
+    LOG = {"run_at": __import__("datetime").datetime(2026, 11, 30, 16, 0, 0), "status": "ok", "message": "Đăng ký OK: Ca Sáng"}
+    ERR = {"run_at": __import__("datetime").datetime(2026, 11, 30, 16, 1, 0), "status": "error", "message": "Thất bại: Ca Chiều (trùng giờ)"}
+
+    def account_panel(self, html):
+        m = re.search(r'<div data-tab-panel="account".*?</main>', html, re.S)
+        self.assertIsNotNone(m, "không thấy panel Tài khoản")
+        return m.group(0)
+
+    def test_muc_nhat_ky_nam_trong_tab_tai_khoan(self):
+        self.db.get_logs.return_value = [self.LOG]
+        panel = self.account_panel(self.page())
+        self.assertIn('id="logs-section"', panel)
+        self.assertIn("Nhật ký hoạt động", panel)
+        self.assertIn("Đăng ký OK: Ca Sáng", panel)
+
+    def test_hien_du_cac_dong_nhat_ky_khong_chi_3(self):
+        self.db.get_logs.return_value = [{**self.LOG, "message": f"dòng {i}"} for i in range(12)]
+        panel = self.account_panel(self.page())
+        self.assertEqual(len(re.findall(r"dòng \d+", panel)), 12)
+
+    def test_chua_co_nhat_ky(self):
+        self.db.get_logs.return_value = []
+        self.assertIn("Chưa có nhật ký", self.account_panel(self.page()))
+
+    def test_lien_ket_xem_tat_ca_tro_ve_tai_khoan_va_cuon_den_muc(self):
+        self.db.get_logs.return_value = [self.LOG]
+        h = self.page()
+        self.assertRegex(h, r'<a href="#account" data-scroll="logs-section"[^>]*>Xem tất cả</a>')
+
+    def test_chuc_do_bao_loi_nam_o_muc_tai_khoan(self):
+        self.db.get_logs.return_value = [self.ERR]
+        h = self.page()
+        nav_account = re.search(r'<a href="#account" data-nav="account".*?</a>', h, re.S).group(0)
+        self.assertIn("bg-rose-500", nav_account)
+
+    def test_khong_co_loi_thi_khong_co_cham_do(self):
+        self.db.get_logs.return_value = [self.LOG]
+        nav_account = re.search(r'<a href="#account" data-nav="account".*?</a>', self.page(), re.S).group(0)
+        self.assertNotIn("bg-rose-500", nav_account)
+
+    def test_toast_va_lam_moi_biet_nhat_ky_nam_o_tai_khoan(self):
+        toast = (T / "partials/toast.html").read_text(encoding="utf-8")
+        refresh = (T / "partials/refresh.html").read_text(encoding="utf-8")
+        self.assertIn("logs: ['account', 'logs-section']", toast)            # 'logs' -> tab account + mục logs-section
+        self.assertIn("PANELS = ['home', 'account']", refresh)               # vá cả Tài khoản (gồm nhật ký)
+        self.assertIn("[data-scroll]", refresh)
 
 
 class ApprovalSetting(Base):

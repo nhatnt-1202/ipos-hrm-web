@@ -39,7 +39,7 @@ phù hợp cả khi **giành ca từng giây**.
 - ⏱️ **Canh giờ tới giây** — server tự đọc **giờ mở đăng ký từ iPOS** (không cần nhập tay),
   đăng nhập sẵn trước vài chục giây, rồi bắn đúng khoảnh khắc mở.
 - 🔁 **Tự thử lại** trong một cửa sổ cấu hình (mặc định 120s, nhịp 400ms) tới khi đăng ký đủ ca.
-- 🔔 **Nhật ký hoạt động** — xem từng lần chạy: ca nào OK, ca nào lỗi, lý do.
+- 🔔 **Nhật ký hoạt động** (trong tab Tài khoản) — xem từng lần chạy: ca nào OK, ca nào lỗi, lý do.
 - ▶️ **Chạy thử ngay** — nút test không cần chờ tới giờ mở.
 - 🌙 **Giao diện Tailwind** — sáng/tối tự động theo hệ điều hành, responsive mobile.
 - 🔒 **Mật khẩu mã hoá** khi lưu (Fernet) — chỉ dùng để tự đăng nhập lại lúc đăng ký.
@@ -265,8 +265,9 @@ thêm cột mới (vd `configs.requires_approval`). `/readyz` báo chưa sẵn s
    - **Đăng ký ngay**: đăng ký các ca đang chọn lên iPOS ngay bây giờ (có hộp xác nhận), không cần bật tự động.
      Chỉ thử một lượt; iPOS chưa mở đăng ký hoặc từ chối thì báo ngay lý do.
 4. (Tuỳ chọn) **Tuỳ chọn canh giờ**: đăng nhập trước bao nhiêu giây, thử lại trong bao lâu, nhịp thử lại.
-5. Tắt tự động ở nút **Tắt tự động** trên tab Tổng quan. Ở đó cũng có **Đăng ký ngay** cho các ca đã lưu.
-6. Theo dõi chi tiết ở tab **Nhật ký**.
+5. Tắt tự động ở nút **Tắt tự động** trên tab Tổng quan.
+6. Theo dõi chi tiết ở mục **Nhật ký hoạt động** trong tab **Tài khoản** (khi có lỗi gần đây, mục Tài khoản có chấm đỏ;
+   bấm "Xem tất cả" ở Tổng quan sẽ mở thẳng tới mục này).
 
 **Lịch làm việc (tab Lịch ca).** Xem các ca bạn đã đăng ký theo tuần, bố cục giống tab Đăng ký ca: nút ‹ › chuyển tuần,
 dải chọn thứ, mỗi ngày một thẻ liệt kê ca kèm trạng thái. Mặc định mở tuần này (nếu có ca), không thì tuần có ca sớm nhất
@@ -285,7 +286,7 @@ và nhãn trên từng ca:
 **Toast phản hồi.** Mọi thao tác đều báo kết quả thật, không phải chữ cố định: màu xanh là thành công,
 vàng là làm được một phần, đỏ là thất bại kèm lý do (ví dụ chưa chọn ca, cửa hàng không thuộc nơi làm việc,
 iPOS từ chối vì trùng giờ). "Đăng ký ngay" chạy nền nên toast hiện "Đang đăng ký…" rồi tự cập nhật khi có kết quả.
-Bấm vào toast có nút "Xem" sẽ mở tab Nhật ký.
+Bấm vào toast có nút "Xem" sẽ mở tab Tài khoản và cuộn tới mục Nhật ký.
 
 **Dữ liệu luôn mới.** Mỗi lần đổi tab (hoặc bấm lại tab đang mở, hoặc quay lại trang) dashboard tự làm mới
 dữ liệu mà không tải lại cả trang: trạng thái tự động, giờ bắn kế tiếp, nhật ký, cài đặt (đọc nhanh từ
