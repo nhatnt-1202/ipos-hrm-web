@@ -1,0 +1,294 @@
+# IPA — Tự động đăng ký ca iPOS HRM
+
+Web app giúp nhân viên **tự động đăng ký ca làm** trên hệ thống iPOS HRM theo lịch cố định,
+không phải thức canh giờ mở đăng ký. Mỗi người đăng nhập bằng **chính tài khoản iPOS HRM**
+của mình, chọn cửa hàng + các ca theo thứ, bật tự động. Server (luôn chạy) sẽ canh **đúng
+giây mở đăng ký** rồi tự đăng nhập và đăng ký giúp, thử lại liên tục trong cửa sổ cấu hình —
+phù hợp cả khi **giành ca từng giây**.
+
+> Tech: **FastAPI + APScheduler + PostgreSQL**, giao diện server-render bằng **Jinja2 + Tailwind CSS**.
+
+---
+
+## Mục lục
+1. [Tính năng](#1-tính-năng)
+2. [Cách hoạt động](#2-cách-hoạt-động)
+3. [Kiến trúc & cấu trúc code](#3-kiến-trúc--cấu-trúc-code)
+4. [Yêu cầu](#4-yêu-cầu)
+5. [Chạy thử ở máy (local)](#5-chạy-thử-ở-máy-local)
+6. [Deploy lên Railway](#6-deploy-lên-railway-khuyên-dùng)
+7. [Deploy cách khác (Render / VPS Docker)](#7-deploy-cách-khác)
+8. [Biến môi trường](#8-biến-môi-trường)
+9. [Cơ sở dữ liệu](#9-cơ-sở-dữ-liệu)
+10. [Hướng dẫn sử dụng](#10-hướng-dẫn-sử-dụng)
+11. [Tham chiếu API iPOS](#11-tham-chiếu-api-ipos-đã-kiểm-chứng)
+12. [Bảo mật](#12-bảo-mật)
+13. [Xử lý sự cố](#13-xử-lý-sự-cố)
+14. [Giới hạn & lưu ý](#14-giới-hạn--lưu-ý)
+
+---
+
+## 1. Tính năng
+
+- 🔐 **Đăng nhập bằng tài khoản iPOS HRM** — không cần tạo tài khoản riêng. App xác thực thẳng
+  với server iPOS; đúng thì vào, sai thì báo lỗi.
+- 👥 **Đa người dùng** — nhiều nhân viên cùng dùng, mỗi người có cấu hình lịch riêng.
+- 🏪 **Chọn cửa hàng & ca theo thứ** — giao diện lưới: mỗi thứ (T2…CN) hiện các ca có thể đăng ký
+  (Sáng/Chiều/Tối…), tick ca muốn đăng ký.
+- 🗓️ **Đăng ký cho tuần hiện tại hoặc tuần kế tiếp.**
+- ⏱️ **Canh giờ tới giây** — server tự đọc **giờ mở đăng ký từ iPOS** (không cần nhập tay),
+  đăng nhập sẵn trước vài chục giây, rồi bắn đúng khoảnh khắc mở.
+- 🔁 **Tự thử lại** trong một cửa sổ cấu hình (mặc định 120s, nhịp 400ms) tới khi đăng ký đủ ca.
+- 🔔 **Nhật ký hoạt động** — xem từng lần chạy: ca nào OK, ca nào lỗi, lý do.
+- ▶️ **Chạy thử ngay** — nút test không cần chờ tới giờ mở.
+- 🌙 **Giao diện Tailwind** — sáng/tối tự động theo hệ điều hành, responsive mobile.
+- 🔒 **Mật khẩu mã hoá** khi lưu (Fernet) — chỉ dùng để tự đăng nhập lại lúc đăng ký.
+
+---
+
+## 2. Cách hoạt động
+
+```
+Trình duyệt ──► FastAPI (web + API)
+                   │
+                   ├─ PostgreSQL
+                   │     • accounts   : tài khoản iPOS (mật khẩu đã mã hoá) + employee_id/company_id
+                   │     • configs    : cấu hình lịch của từng người (cửa hàng, ca, tuần, canh giờ)
+                   │     • run_logs   : nhật ký mỗi lần chạy
+                   │
+                   └─ APScheduler (chạy trong cùng tiến trình web)
+                         • planner (mỗi 3 giờ + lúc khởi động + khi user bật/lưu):
+                             với mỗi cấu hình đang bật → đăng nhập iPOS, đọc giờ mở
+                             (date_open_check + time_open_register) → hẹn job "fire"
+                             trước giờ mở `lead_seconds` giây.
+                         • fire (đúng giờ):
+                             1) đăng nhập sẵn
+                             2) chờ CHÍNH XÁC tới giây mở
+                             3) gọi API đăng ký cho từng ca trong lịch
+                             4) thử lại tới khi đủ ca hoặc hết `retry_window_seconds`
+                             5) ghi nhật ký + lập lịch cho chu kỳ kế tiếp
+```
+
+**Giờ mở lấy từ đâu?** App gọi `GET /work-schedule-config/get?store_id=...` của iPOS, server trả
+`date_open_check` (ngày mở) + `time_open_register` (giờ mở). Ví dụ công ty mở "0h Thứ 5 hàng tuần"
+→ server trả `date_open_check = <thứ 5 gần nhất>`, `time = 00:00`. Tool đọc và canh đúng mốc đó.
+
+---
+
+## 3. Kiến trúc & cấu trúc code
+
+```
+ipos-hrm-web/
+├─ app/
+│  ├─ main.py          # FastAPI: routes, render trang, nút bật/tắt, chạy thử
+│  ├─ ipos.py          # Client gọi API iPOS HRM (login, đọc cấu hình, đăng ký ca)
+│  ├─ scheduler.py     # APScheduler: planner + fire (canh giờ tới giây)
+│  ├─ db.py            # Truy cập PostgreSQL (psycopg) — accounts/configs/run_logs
+│  ├─ auth.py          # Session cookie (JWT ký bằng APP_SECRET)
+│  ├─ crypto.py        # Mã hoá/giải mã mật khẩu HRM (Fernet)
+│  ├─ config.py        # Đọc biến môi trường
+│  └─ templates/       # base.html, login.html, dashboard.html (Tailwind)
+├─ schema.sql          # Tạo bảng PostgreSQL (chạy 1 lần)
+├─ Dockerfile          # Image để deploy (Railway/Render/VPS)
+├─ railway.json        # Cấu hình Railway (Dockerfile builder, 1 replica)
+├─ Procfile            # Lệnh chạy (cho nền tảng dùng Procfile)
+├─ requirements.txt    # Thư viện Python
+├─ run_local.sh        # 1 lệnh chạy thử local (tự dựng Postgres + key + schema)
+└─ .env.example        # Mẫu biến môi trường
+```
+
+**Các route chính:**
+
+| Route | Method | Việc |
+|-------|--------|------|
+| `/` | GET | Chuyển hướng về `/login` hoặc `/dashboard` |
+| `/login` | GET/POST | Trang & xử lý đăng nhập (xác thực qua iPOS) |
+| `/logout` | POST | Đăng xuất |
+| `/dashboard` | GET | Bảng điều khiển: cửa hàng, lưới ca, nhật ký |
+| `/save-config` | POST | Lưu cấu hình lịch |
+| `/toggle` | POST | Bật/tắt tự đăng ký |
+| `/run-now` | POST | Chạy thử ngay (không chờ giờ mở) |
+| `/api/logs` | GET | JSON nhật ký |
+| `/healthz` | GET | Health check |
+
+---
+
+## 4. Yêu cầu
+
+- **Python 3.11+** (khuyên 3.12) nếu chạy trực tiếp.
+- **PostgreSQL 14+** (Railway Postgres, Supabase, hoặc Docker local).
+- **Docker** (tuỳ chọn — để chạy local nhanh hoặc deploy bằng image).
+- Tài khoản iPOS HRM hợp lệ để đăng nhập.
+
+---
+
+## 5. Chạy thử ở máy (local)
+
+### Cách nhanh nhất (1 lệnh — cần Docker)
+```bash
+./run_local.sh
+```
+Script tự: tạo venv + cài thư viện → dựng Postgres bằng Docker → sinh `APP_SECRET`/`FERNET_KEY`
+vào `.env` → nạp `schema.sql` → chạy server tại **http://127.0.0.1:8099**.
+
+### Cách thủ công
+```bash
+python3 -m venv venv
+./venv/bin/pip install -r requirements.txt
+
+# 1 Postgres bất kỳ, ví dụ Docker:
+docker run -d --name pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=ipos -p 55432:5432 postgres:16
+docker exec -i pg psql -U postgres -d ipos < schema.sql
+
+# tạo .env từ mẫu rồi điền
+cp .env.example .env
+#   DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/ipos
+#   APP_SECRET=$(python -c "import secrets;print(secrets.token_urlsafe(48))")
+#   FERNET_KEY=$(python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())")
+
+./venv/bin/uvicorn app.main:app --reload --port 8099
+```
+Mở http://127.0.0.1:8099 → đăng nhập bằng tài khoản iPOS HRM.
+
+---
+
+## 6. Deploy lên Railway (khuyên dùng)
+
+Railway chạy app **luôn-bật** (hợp với scheduler canh giây) và có Postgres kèm.
+
+1. **Đưa code lên GitHub** (repo này).
+2. Railway → **New Project → Deploy from GitHub repo** → chọn repo. Railway tự nhận `Dockerfile`.
+3. Trong project: **New → Database → PostgreSQL**. Railway tạo sẵn biến `DATABASE_URL`.
+4. Vào **web service → Variables**, thêm:
+   - `APP_SECRET` = chuỗi ngẫu nhiên (xem [mục 8](#8-biến-môi-trường))
+   - `FERNET_KEY` = khoá Fernet
+   - `TZ` = `Asia/Ho_Chi_Minh`
+   - `DATABASE_URL` → bấm **Add Reference** trỏ tới Postgres vừa tạo.
+5. **Nạp schema**: mở service Postgres → tab **Query** → dán nội dung `schema.sql` → Run.
+   (hoặc từ máy: `psql "$DATABASE_URL" -f schema.sql`)
+6. Deploy xong → mở **domain** Railway cấp → đăng nhập bằng tài khoản iPOS HRM.
+
+> ⚠️ **Giữ đúng 1 instance** (không scale ngang). Scheduler chạy trong tiến trình; nhiều instance
+> sẽ bắn trùng. `railway.json` đã đặt `numReplicas: 1`.
+
+---
+
+## 7. Deploy cách khác
+
+### Render
+- **New → Web Service** (chọn Docker) từ repo.
+- Thêm **Render PostgreSQL**, copy connection string vào `DATABASE_URL`.
+- Set `APP_SECRET`, `FERNET_KEY`, `TZ`. Nạp `schema.sql`. Để 1 instance.
+
+### VPS (Docker)
+```bash
+docker build -t ipa .
+docker run -d --name ipa --restart unless-stopped \
+  -e DATABASE_URL="postgresql://user:pass@host:5432/ipos" \
+  -e APP_SECRET="..." -e FERNET_KEY="..." -e TZ="Asia/Ho_Chi_Minh" \
+  -p 8000:8000 ipa
+# nạp schema 1 lần: psql "$DATABASE_URL" -f schema.sql
+```
+
+### Dùng Supabase thay Postgres của nền tảng
+Chỉ cần đặt `DATABASE_URL` trỏ tới Supabase (Project Settings → Database → Connection string),
+rồi chạy `schema.sql` trong SQL Editor. Không cần sửa code.
+
+---
+
+## 8. Biến môi trường
+
+| Biến | Bắt buộc | Ý nghĩa | Cách tạo |
+|------|:---:|---------|----------|
+| `DATABASE_URL` | ✅ | Chuỗi kết nối PostgreSQL | Railway/Render/Supabase cấp |
+| `APP_SECRET` | ✅ | Khoá ký session cookie | `python -c "import secrets;print(secrets.token_urlsafe(48))"` |
+| `FERNET_KEY` | ✅ | Khoá mã hoá mật khẩu HRM | `python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"` |
+| `TZ` | nên có | Múi giờ (mặc định `Asia/Ho_Chi_Minh`) | — |
+| `PORT` | tự động | Cổng chạy (nền tảng tự set) | — |
+
+> Đổi `FERNET_KEY` sau khi đã có người lưu mật khẩu sẽ khiến **không giải mã được mật khẩu cũ**
+> (họ cần đăng nhập lại). Giữ `FERNET_KEY` và `APP_SECRET` cố định & bí mật.
+
+---
+
+## 9. Cơ sở dữ liệu
+
+Chạy `schema.sql` một lần. 3 bảng:
+
+- **`accounts`** — 1 dòng / tài khoản iPOS: `hrm_username`, `hrm_password_enc` (đã mã hoá),
+  `employee_id`, `company_id`, `full_name`, `last_login_at`.
+- **`configs`** — 1 dòng / tài khoản: `store_id`, `store_name`, `target_week` (`this`/`next`),
+  `items` (JSONB: `[{weekday, shift_id, shift_name}]`, weekday 0=T2…6=CN), `enabled`,
+  `lead_seconds`, `retry_window_seconds`, `retry_interval_ms`.
+- **`run_logs`** — nhật ký: `run_at`, `status` (`ok`/`error`/`info`), `message`, `target_date`, `shift_id`.
+
+---
+
+## 10. Hướng dẫn sử dụng
+
+1. Mở web → **đăng nhập** bằng tài khoản iPOS HRM.
+2. Ở **Dashboard**: chọn **cửa hàng**, tick các **ca theo thứ** muốn đăng ký, chọn **tuần**
+   (hiện tại / kế tiếp).
+3. (Tuỳ chọn) mở **Tuỳ chọn nâng cao** để chỉnh: đăng nhập trước bao nhiêu giây, thử lại trong
+   bao lâu, nhịp thử lại.
+4. Bấm **Lưu cấu hình** → **Bật tự đăng ký**. Thẻ trạng thái sẽ hiện **"Lần bắn kế tiếp"**.
+5. Bấm **Chạy thử ngay** để kiểm tra không cần chờ tới giờ mở.
+6. Theo dõi kết quả ở **Nhật ký hoạt động**.
+
+> Chỉ **nhân viên (STAFF)** mới đăng ký ca được; tài khoản chủ/quản lý (OWNER) iPOS không cho
+> tự đăng ký. Công ty cũng phải **bật cho phép nhân viên đăng ký** (phía iPOS).
+
+---
+
+## 11. Tham chiếu API iPOS (đã kiểm chứng)
+
+Base URL: `https://hrmapi.ipos.vn/api/v2`
+
+| Việc | Request |
+|------|---------|
+| Đăng nhập | `POST /account/login` — **form-urlencoded** `username`,`password` → `access_token` (Bearer JWT ~15 ngày, chứa `employee_id`, `company_id`) |
+| Giờ mở đăng ký (cửa hàng) | `GET /work-schedule-config/get?store_id=...` → `date_open_check`, `time_open_register`, `date_close_check`, `is_register_work_schedule` |
+| Ca có thể đăng ký (theo NV) | `GET /work-schedule-config/get-by-employee-v2?date_in=YYYY-MM-DD` → `results[].shift_data` |
+| Danh sách cửa hàng | `GET /store/list` |
+| Ca đã đăng ký | `GET /work-schedule-register/list` |
+| **Đăng ký ca** | `POST /work-schedule-register/save` body `{ "shift_id", "date", "store_id" }` |
+
+> ⚠️ Trường ngày khi **đăng ký** là **`date`** (KHÔNG phải `date_in`). Thiếu `store_id` sẽ bị
+> chặn "Chi nhánh không cho phép". `dept_id`/`day` không bắt buộc (server tự điền).
+
+Mã số thứ trong tuần của iPOS: `0=T2, 1=T3, 2=T4, 3=T5, 4=T6, 5=T7, 6=CN`.
+
+---
+
+## 12. Bảo mật
+
+- Để tự đăng nhập lại lúc đăng ký (token iPOS chỉ sống ~15 ngày), server **phải lưu mật khẩu HRM**.
+  Mật khẩu được **mã hoá bằng Fernet** (`FERNET_KEY`) trước khi ghi DB, không lưu dạng thô.
+- Session người dùng là **JWT cookie** ký bằng `APP_SECRET`, `HttpOnly`, hạn 7 ngày.
+- **Tự host**, không đưa cho bên thứ ba. Giữ bí mật `APP_SECRET`, `FERNET_KEY`, `DATABASE_URL`.
+- `.env` đã nằm trong `.gitignore` — đừng commit secret.
+
+---
+
+## 13. Xử lý sự cố
+
+| Hiện tượng | Nguyên nhân / cách xử lý |
+|-----------|--------------------------|
+| Đăng nhập báo sai tài khoản | Sai username/password iPOS, hoặc tài khoản chưa thuộc công ty nào. |
+| "Chi nhánh không cho phép…" | Công ty chưa bật cho nhân viên đăng ký, hoặc thiếu `store_id`. |
+| "Bạn không đủ điều kiện…" | Tài khoản là OWNER (không đăng ký được), hoặc chưa tới giờ mở / sai tuần. |
+| Nhật ký báo 500 khi đăng ký | Kiểm tra body dùng trường `date` (không phải `date_in`); công ty test thiếu dữ liệu nền. |
+| Không thấy "Lần bắn kế tiếp" | Chưa chọn cửa hàng, chưa bật, hoặc chưa có giờ mở từ server (planner chạy lại mỗi 3h). |
+| Bắn trùng / đăng ký 2 lần | Đang chạy >1 instance → giảm về 1. |
+| Kết nối DB lỗi | Sai `DATABASE_URL`, hoặc chưa chạy `schema.sql`. |
+
+---
+
+## 14. Giới hạn & lưu ý
+
+- **Chạy 1 instance** để scheduler không bắn trùng.
+- Giờ mở đăng ký đọc từ iPOS mỗi khi planner chạy (mỗi 3 giờ + lúc bật/lưu). Nếu công ty đổi giờ
+  sát giờ mở, có thể lệch — khi đó dùng **Chạy thử ngay** hoặc đợi planner cập nhật.
+- Tool chỉ thao tác trên **tài khoản của chính người dùng**; không chia sẻ token/mật khẩu.
+- Hãy kiểm tra quy định công ty: nếu ca theo kiểu "ai nhanh người đó được", cân nhắc công bằng
+  với đồng nghiệp.

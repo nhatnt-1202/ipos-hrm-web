@@ -1,0 +1,26 @@
+# Secrets & môi trường
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# APK / file phân tích (không thuộc web app)
+*.apk
+*.xapk
+apk/
+*_strings.txt
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Logs / tạm
+*.log

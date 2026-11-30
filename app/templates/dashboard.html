@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}Bảng điều khiển — IPA{% endblock %}
+
+{% block nav %}
+<div class="flex items-center gap-3">
+  <span class="w-9 h-9 rounded-full bg-brand-50 text-brand-600 dark:bg-brand-500/15 grid place-items-center font-bold">{{ (acc.full_name or acc.hrm_username)[:1]|upper }}</span>
+  <div class="hidden sm:block leading-tight">
+    <div class="font-semibold text-sm">{{ acc.full_name or acc.hrm_username }}</div>
+    <div class="text-xs text-slate-400">{{ acc.hrm_username }}</div>
+  </div>
+  <form method="post" action="/logout">
+    <button class="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">Đăng xuất</button>
+  </form>
+</div>
+{% endblock %}
+
+{% set card = "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-6 mb-5" %}
+{% set input = "w-full rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-800 focus:border-brand-500 focus:ring-brand-500" %}
+
+{% block body %}
+{% if error %}
+<div class="mb-5 flex gap-2 text-sm rounded-lg px-3.5 py-3 bg-rose-50 text-rose-600 border border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/30">{{ error }}</div>
+{% endif %}
+
+<!-- status -->
+<div class="{{ card }} flex items-center justify-between gap-4">
+  <div class="flex items-center gap-4">
+    <span class="w-11 h-11 rounded-xl grid place-items-center flex-none {{ 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15' if cfg.enabled else 'bg-slate-100 text-slate-400 dark:bg-slate-800' }}">
+      {% if cfg.enabled %}
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      {% else %}
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+      {% endif %}
+    </span>
+    <div>
+      <div class="font-bold flex items-center gap-2">Tự động đăng ký
+        {% if cfg.enabled %}<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15">ĐANG BẬT</span>
+        {% else %}<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800">ĐANG TẮT</span>{% endif %}
+      </div>
+      {% if cfg.enabled and next_run %}<div class="text-xs text-slate-500 mt-0.5">⏰ Lần bắn kế tiếp: <strong>{{ next_run }}</strong></div>
+      {% elif cfg.enabled %}<div class="text-xs text-slate-500 mt-0.5">Đang chờ xác định giờ mở từ server…</div>
+      {% else %}<div class="text-xs text-slate-500 mt-0.5">Lưu cấu hình rồi bật để chạy tự động.</div>{% endif %}
+    </div>
+  </div>
+  <form method="post" action="/toggle">
+    <button class="rounded-lg px-4 py-2 text-sm font-semibold text-white transition {{ 'bg-rose-500 hover:bg-rose-600' if cfg.enabled else 'bg-brand-500 hover:bg-brand-600 shadow-lg shadow-brand-500/30' }}">{{ 'Tắt' if cfg.enabled else 'Bật ngay' }}</button>
+  </form>
+</div>
+
+<!-- config -->
+<form method="post" action="/save-config" class="{{ card }}">
+  <h2 class="font-bold text-base">Cấu hình lịch đăng ký</h2>
+  <p class="text-sm text-slate-500 mt-0.5 mb-4">Chọn cửa hàng và các ca muốn đăng ký theo từng thứ.</p>
+
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="sm:col-span-2">
+      <label class="block text-sm font-semibold mb-1.5">Cửa hàng</label>
+      <select name="store_id" required class="{{ input }}">
+        <option value="">— chọn cửa hàng —</option>
+        {% for s in stores %}<option value="{{ s.id }}" {% if cfg.store_id == s.id %}selected{% endif %}>{{ s.store_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-semibold mb-1.5">Đăng ký cho</label>
+      <select name="target_week" class="{{ input }}">
+        <option value="this" {% if cfg.target_week == 'this' %}selected{% endif %}>Tuần hiện tại</option>
+        <option value="next" {% if cfg.target_week != 'this' %}selected{% endif %}>Tuần kế tiếp</option>
+      </select>
+    </div>
+  </div>
+
+  <label class="block text-sm font-semibold mt-5 mb-2">Chọn ca theo thứ</label>
+  <div class="space-y-2.5">
+    {% for wd in range(7) %}
+      <div class="flex flex-col sm:flex-row gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
+        <div class="w-20 flex-none font-bold text-sm pt-1.5">{{ weekday_labels[wd] }}</div>
+        <div class="flex flex-wrap gap-2">
+          {% set shifts = grid.get(wd, []) %}
+          {% if shifts %}
+            {% for s in shifts %}
+              <label class="group inline-flex items-center gap-2 cursor-pointer select-none rounded-full border px-3 py-1.5 text-sm font-semibold transition
+                border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-brand-400
+                has-[:checked]:bg-brand-50 has-[:checked]:border-brand-500 has-[:checked]:text-brand-700
+                dark:has-[:checked]:bg-brand-500/15 dark:has-[:checked]:text-brand-100">
+                <input type="checkbox" name="pick" value="{{ wd }}|{{ s.shift_id }}|{{ s.name }}" class="sr-only" {% if (wd, s.shift_id) in selected %}checked{% endif %}>
+                <span class="w-4 h-4 rounded-full border-[1.5px] border-slate-300 dark:border-slate-600 grid place-items-center flex-none text-white
+                  group-has-[:checked]:bg-brand-500 group-has-[:checked]:border-brand-500">
+                  <svg class="opacity-0 group-has-[:checked]:opacity-100" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                </span>
+                <span>{{ s.name }}</span>
+                <span class="text-xs font-medium text-slate-400">{{ s.time_start }}–{{ s.time_end }}</span>
+              </label>
+            {% endfor %}
+          {% else %}<span class="text-sm text-slate-400 pt-1.5">— không có ca —</span>{% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <details class="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
+    <summary class="cursor-pointer text-sm font-semibold text-slate-500">Tuỳ chọn nâng cao (canh giờ)</summary>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+      <div><label class="block text-sm font-semibold mb-1.5">Đăng nhập trước (giây)</label><input type="number" name="lead_seconds" value="{{ cfg.lead_seconds or 90 }}" min="10" max="600" class="{{ input }}"></div>
+      <div><label class="block text-sm font-semibold mb-1.5">Thử lại trong (giây)</label><input type="number" name="retry_window_seconds" value="{{ cfg.retry_window_seconds or 120 }}" min="5" max="600" class="{{ input }}"></div>
+      <div><label class="block text-sm font-semibold mb-1.5">Nhịp thử lại (ms)</label><input type="number" name="retry_interval_ms" value="{{ cfg.retry_interval_ms or 400 }}" min="100" max="5000" class="{{ input }}"></div>
+    </div>
+    <p class="text-xs text-slate-400 mt-2">Server tự đọc giờ mở từ iPOS và bắn đúng giây; các số trên chỉ để tinh chỉnh.</p>
+  </details>
+
+  <div class="flex flex-wrap gap-3 mt-6">
+    <button type="submit" class="rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold px-5 py-2.5 shadow-lg shadow-brand-500/30 transition">💾 Lưu cấu hình</button>
+    <button type="submit" formaction="/run-now" class="rounded-lg border border-slate-300 dark:border-slate-700 font-semibold px-5 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition">▶ Chạy thử ngay</button>
+  </div>
+</form>
+
+<!-- logs -->
+<div class="{{ card }} mb-0">
+  <h2 class="font-bold text-base mb-3">Nhật ký hoạt động</h2>
+  {% if logs %}
+    <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead><tr class="text-left text-xs uppercase tracking-wide text-slate-400 border-b border-slate-200 dark:border-slate-800">
+        <th class="py-2.5 px-2 font-semibold">Thời gian</th><th class="py-2.5 px-2 font-semibold">Trạng thái</th><th class="py-2.5 px-2 font-semibold">Nội dung</th></tr></thead>
+      <tbody>
+      {% for l in logs %}
+        <tr class="border-b border-slate-100 dark:border-slate-800/60 last:border-0">
+          <td class="py-2.5 px-2 text-slate-400 whitespace-nowrap">{{ l.run_at.strftime('%d/%m %H:%M:%S') }}</td>
+          <td class="py-2.5 px-2">
+            {% set tc = {'ok':'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15','error':'bg-rose-50 text-rose-600 dark:bg-rose-500/15','info':'bg-brand-50 text-brand-600 dark:bg-brand-500/15'} %}
+            <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold uppercase {{ tc.get(l.status,'bg-slate-100 text-slate-500') }}">{{ l.status }}</span>
+          </td>
+          <td class="py-2.5 px-2">{{ l.message }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  {% else %}
+    <div class="text-center text-slate-400 py-8">
+      <svg class="mx-auto mb-2 opacity-50" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+      <div>Chưa có nhật ký. Bấm <strong>Chạy thử ngay</strong> để kiểm tra.</div>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

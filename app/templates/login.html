@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Đăng nhập — IPA{% endblock %}
+{% block root %}
+<div class="min-h-full grid place-items-center px-4 py-10 bg-[radial-gradient(1200px_500px_at_50%_-10%,theme(colors.brand.100),transparent_60%)] dark:bg-[radial-gradient(1200px_500px_at_50%_-10%,theme(colors.brand.700/.25),transparent_60%)]">
+  <div class="w-full max-w-sm">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-7">
+      <div class="text-center">
+        <div class="w-14 h-14 mx-auto mb-3.5 rounded-2xl bg-gradient-to-br from-brand-500 to-violet-500 grid place-items-center text-white shadow-lg">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M12 14v3l2 1"/></svg>
+        </div>
+        <h1 class="text-xl font-bold tracking-tight">IPA</h1>
+        <p class="text-sm text-slate-500 mt-1">Tự động đăng ký ca · đăng nhập bằng tài khoản iPOS</p>
+      </div>
+      {% if error %}
+      <div class="mt-5 flex gap-2 text-sm rounded-lg px-3.5 py-3 bg-rose-50 text-rose-600 border border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/30">{{ error }}</div>
+      {% endif %}
+      <form method="post" action="/login" class="mt-5 space-y-4">
+        <div>
+          <label class="block text-sm font-semibold mb-1.5">Tài khoản (email / username)</label>
+          <input type="text" name="username" required autofocus autocomplete="username" placeholder="vd: ban@congty.com"
+            class="w-full rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-800 focus:border-brand-500 focus:ring-brand-500">
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1.5">Mật khẩu</label>
+          <input type="password" name="password" required autocomplete="current-password" placeholder="••••••••"
+            class="w-full rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-800 focus:border-brand-500 focus:ring-brand-500">
+        </div>
+        <button type="submit" class="w-full rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold py-2.5 shadow-lg shadow-brand-500/30 transition">Đăng nhập</button>
+      </form>
+    </div>
+    <p class="text-center text-xs text-slate-400 mt-4">🔒 Mật khẩu được mã hoá khi lưu, chỉ dùng để tự đăng ký ca giúp bạn.</p>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,12 @@
+fastapi>=0.115,<0.116
+uvicorn[standard]>=0.32,<0.35
+jinja2>=3.1,<4
+python-multipart>=0.0.17
+psycopg[binary]>=3.2.10,<3.4
+psycopg-pool>=3.2,<4
+PyJWT>=2.10,<3
+cryptography>=43,<44
+APScheduler>=3.11,<4
+requests>=2.32,<3
+python-dotenv>=1.0,<2
+tzdata>=2024.2
