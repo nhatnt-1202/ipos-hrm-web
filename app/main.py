@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 
-from . import db, diag, overview, scheduler
+from . import db, diag, flash, formparse, overview, scheduler
 from .auth import make_session, current_account_id
 from .config import SESSION_COOKIE, TZ, PORT
 from .crypto import encrypt, decrypt
@@ -140,51 +140,140 @@ def dashboard(request: Request):
     job = scheduler.sched().get_job(f"fire-{account_id}") if cfg.get("enabled") else None
     next_run = f"{job.next_run_time:%Y-%m-%d %H:%M:%S}" if job and job.next_run_time else None
 
-    return templates.TemplateResponse("dashboard.html", {
+    raw_flash = request.cookies.get(flash.COOKIE)
+    resp = templates.TemplateResponse("dashboard.html", {
         "request": request, "acc": acc, "cfg": cfg, "stores": stores,
         "grid": grid, "weekday_labels": WEEKDAY_LABELS, "selected": selected,
-        "logs": logs, "error": err, "next_run": next_run,
+        "logs": logs, "error": err, "next_run": next_run, "flash": flash.decode(raw_flash),
     })
+    if raw_flash:
+        resp.delete_cookie(flash.COOKIE, path="/")   # chỉ hiện đúng một lần
+    return resp
+
+
+def _back(kind: str, message: str, **extra) -> RedirectResponse:
+    """Quay về dashboard kèm KẾT QUẢ THẬT của thao tác để hiện toast (xem partials/toast.html)."""
+    resp = RedirectResponse("/dashboard", status_code=303)
+    resp.set_cookie(flash.COOKIE, flash.encode(kind, message, **extra), max_age=60,
+                    httponly=True, samesite="lax", path="/")
+    return resp
+
+
+def _fmt_dt(dt: datetime) -> str:
+    return f"{dt.astimezone(TZ):%H:%M:%S %d/%m/%Y}"
+
+
+async def _save_from_form(request: Request, account_id: str):
+    """Đọc, kiểm tra và lưu cấu hình từ form.
+
+    Trả (phản hồi_lỗi | None, giá_trị | None, chưa_kiểm_tra_cửa_hàng). Có lỗi thì phản hồi_lỗi là toast lỗi sẵn để trả về."""
+    vals, err = formparse.parse_config(await request.form())
+    if err:
+        return _back("err", err), None, False
+    if not vals["store_id"]:
+        return _back("err", "Hãy chọn cửa hàng trước khi lưu."), None, False
+
+    store_name, unverified = None, False
+    try:
+        match = [s for s in _client_for(account_id).stores(working_only=True) if s["id"] == vals["store_id"]]
+        if not match:
+            return _back("err", "Cửa hàng này không thuộc nơi bạn đang làm việc nên chưa được lưu."), None, False
+        store_name = match[0].get("store_name")
+    except IposError as e:
+        log.warning("không kiểm tra được cửa hàng: %s", e)
+        unverified = True   # iPOS không trả lời: vẫn lưu theo ý người dùng nhưng báo rõ
+
+    try:
+        db.save_config(account_id, vals["store_id"], store_name, vals["target_week"], vals["items"],
+                       vals["lead_seconds"], vals["retry_window_seconds"], vals["retry_interval_ms"])
+    except Exception:  # noqa: BLE001
+        log.exception("lỗi ghi cấu hình vào DB")
+        return _back("err", "Không lưu được cấu hình do lỗi máy chủ. Vui lòng thử lại."), None, False
+    return None, vals, unverified
+
+
+def _start_now(account_id: str) -> RedirectResponse:
+    """Giao việc 'Đăng ký ngay' cho nền; trang sẽ theo dõi nhật ký MỚI hơn mốc `after` để báo kết quả."""
+    after = db.last_log_id(account_id)
+    try:
+        scheduler.sched().add_job(scheduler.fire, "date",
+                                  run_date=datetime.now(TZ) + timedelta(seconds=1),
+                                  args=[account_id, False, True], id=f"now-{account_id}",
+                                  replace_existing=True, misfire_grace_time=60)
+    except Exception:  # noqa: BLE001
+        log.exception("không giao được việc đăng ký ngay")
+        return _back("err", "Không gửi được lệnh đăng ký do lỗi máy chủ. Vui lòng thử lại.")
+    return _back("run", "Đang đăng ký trên iPOS…", after=after)
 
 
 @app.post("/save-config")
 async def save_config(request: Request):
+    """Chỉ lưu cấu hình (không bật tự động, không đăng ký). Giao diện chính dùng /auto-register và /register-now."""
     account_id = current_account_id(request)
     if not account_id:
         return RedirectResponse("/login", status_code=302)
-    form = await request.form()
-    store_id = (form.get("store_id") or "").strip() or None
-    store_name = None
-    if store_id:
-        try:
-            match = [s for s in _client_for(account_id).stores(working_only=True) if s["id"] == store_id]
-            if match:
-                store_name = match[0].get("store_name")
-            else:
-                store_id = None   # không thuộc nơi đang làm việc -> không nhận
-        except IposError:
-            pass   # không kiểm tra được thì giữ nguyên lựa chọn
-    # items: các checkbox tên "pick" value "weekday|shift_id|shift_name"
-    items = []
-    for raw in form.getlist("pick"):
-        parts = raw.split("|", 2)
-        if len(parts) >= 2:
-            items.append({"weekday": int(parts[0]), "shift_id": parts[1],
-                          "shift_name": parts[2] if len(parts) > 2 else ""})
-    db.save_config(
-        account_id, store_id, store_name,
-        form.get("target_week") or "next", items,
-        int(form.get("lead_seconds") or 90),
-        int(form.get("retry_window_seconds") or 120),
-        int(form.get("retry_interval_ms") or 400),
-    )
-    # nếu đang bật thì lập lịch lại
-    if (db.get_config(account_id) or {}).get("enabled"):
+    err, vals, unverified = await _save_from_form(request, account_id)
+    if err:
+        return err
+    msg = f"Đã lưu cấu hình · {len(vals['items'])} ca"
+    if (db.get_config(account_id) or {}).get("enabled"):   # đang bật thì lập lịch lại theo cấu hình mới
         try:
             scheduler.plan_account(account_id)
+            t = scheduler.next_fire_time(account_id)
         except Exception:  # noqa: BLE001
-            pass
-    return RedirectResponse("/dashboard", status_code=302)
+            log.exception("save-config: lỗi lập lịch")
+            return _back("warn", "Đã lưu cấu hình, nhưng chưa lập lịch được. Hãy lưu lại sau ít phút.")
+        if not t:
+            return _back("warn", "Đã lưu cấu hình, nhưng chưa xác định được giờ mở của iPOS để lập lịch.")
+        msg += f" · bắn lúc {_fmt_dt(t)}"
+    if unverified:
+        return _back("warn", "Đã lưu cấu hình, nhưng chưa kiểm tra được cửa hàng với iPOS.")
+    return _back("ok", msg)
+
+
+@app.post("/auto-register")
+async def auto_register(request: Request):
+    """Lưu lựa chọn ca VÀ bật tự động: tool sẽ đăng ký đúng giờ mở đăng ký của iPOS."""
+    account_id = current_account_id(request)
+    if not account_id:
+        return RedirectResponse("/login", status_code=302)
+    err, vals, unverified = await _save_from_form(request, account_id)
+    if err:
+        return err
+    if not vals["items"]:
+        return _back("err", "Hãy chọn ít nhất một ca để đăng ký tự động.")
+    was_on = bool((db.get_config(account_id) or {}).get("enabled"))
+    try:
+        db.set_enabled(account_id, True)
+    except Exception:  # noqa: BLE001
+        log.exception("auto-register: lỗi bật tự động")
+        return _back("err", "Đã lưu cấu hình nhưng chưa bật được tự động do lỗi máy chủ. Vui lòng thử lại.")
+    verb = "Đã cập nhật đăng ký tự động" if was_on else "Đã bật đăng ký tự động"
+    try:
+        scheduler.plan_account(account_id)
+        t = scheduler.next_fire_time(account_id)
+    except Exception:  # noqa: BLE001
+        log.exception("auto-register: lỗi lập lịch")
+        return _back("warn", f"{verb}, nhưng chưa lập lịch được. Hãy thử lại sau ít phút.")
+    if not t:
+        return _back("warn", f"{verb}, nhưng chưa xác định được giờ mở của iPOS (sẽ thử lại sau).")
+    if unverified:
+        return _back("warn", f"{verb}, nhưng chưa kiểm tra được cửa hàng với iPOS.")
+    return _back("ok", f"{verb} · {len(vals['items'])} ca · lần bắn kế tiếp {_fmt_dt(t)}")
+
+
+@app.post("/register-now")
+async def register_now(request: Request):
+    """Lưu lựa chọn ca rồi đăng ký NGAY (không cần bật tự động, không chờ giờ mở)."""
+    account_id = current_account_id(request)
+    if not account_id:
+        return RedirectResponse("/login", status_code=302)
+    err, vals, _ = await _save_from_form(request, account_id)
+    if err:
+        return err
+    if not vals["items"]:
+        return _back("err", "Hãy chọn ít nhất một ca để đăng ký.")
+    return _start_now(account_id)
 
 
 @app.post("/toggle")
@@ -193,32 +282,44 @@ def toggle(request: Request):
     if not account_id:
         return RedirectResponse("/login", status_code=302)
     cfg = db.get_config(account_id) or {}
-    new_state = not cfg.get("enabled")
-    db.set_enabled(account_id, new_state)
+    turning_on = not cfg.get("enabled")
+    if turning_on:
+        if not cfg.get("store_id"):
+            return _back("err", "Hãy chọn cửa hàng và lưu cấu hình trước khi bật tự động.")
+        if not cfg.get("items"):
+            return _back("err", "Hãy chọn ít nhất một ca và lưu cấu hình trước khi bật tự động.")
     try:
-        if new_state:
-            scheduler.plan_account(account_id)
-        else:
+        db.set_enabled(account_id, turning_on)
+    except Exception:  # noqa: BLE001
+        log.exception("toggle: lỗi ghi DB")
+        return _back("err", "Không đổi được trạng thái tự động do lỗi máy chủ. Vui lòng thử lại.")
+    if not turning_on:
+        try:
             scheduler.unplan_account(account_id)
-    except Exception as e:  # noqa: BLE001
-        log.warning("toggle lỗi: %s", e)
-    return RedirectResponse("/dashboard", status_code=302)
+        except Exception:  # noqa: BLE001
+            log.exception("toggle: lỗi huỷ lịch")
+        return _back("ok", "Đã tắt tự động")
+    try:
+        scheduler.plan_account(account_id)
+        t = scheduler.next_fire_time(account_id)
+    except Exception:  # noqa: BLE001
+        log.exception("toggle: lỗi lập lịch")
+        return _back("warn", "Đã bật tự động, nhưng chưa lập lịch được. Hãy lưu lại cấu hình sau ít phút.")
+    if not t:
+        return _back("warn", "Đã bật tự động, nhưng chưa xác định được giờ mở của iPOS (sẽ thử lại sau).")
+    return _back("ok", f"Đã bật tự động · lần bắn kế tiếp {_fmt_dt(t)}")
 
 
 @app.post("/run-now")
 def run_now(request: Request):
+    """Đăng ký ngay các ca ĐÃ LƯU (không cần bật tự động)."""
     account_id = current_account_id(request)
     if not account_id:
-        return JSONResponse({"error": "chưa đăng nhập"}, status_code=401)
-    # chạy ngay, không chờ giờ mở (để test)
-    try:
-        scheduler.sched().add_job(scheduler.fire, "date",
-                                  run_date=datetime.now(TZ) + timedelta(seconds=1),
-                                  args=[account_id, False], id=f"now-{account_id}",
-                                  replace_existing=True, misfire_grace_time=60)
-    except Exception as e:  # noqa: BLE001
-        return JSONResponse({"error": str(e)}, status_code=500)
-    return RedirectResponse("/dashboard", status_code=302)
+        return RedirectResponse("/login", status_code=302)
+    cfg = db.get_config(account_id) or {}
+    if not cfg.get("store_id") or not cfg.get("items"):
+        return _back("err", "Hãy chọn cửa hàng và ít nhất một ca, rồi bấm Đăng ký tự động hoặc Đăng ký ngay.")
+    return _start_now(account_id)
 
 
 _ov_cache: dict[tuple[str, str], tuple[float, dict]] = {}
@@ -254,7 +355,7 @@ def api_logs(request: Request):
     if not account_id:
         return JSONResponse({"error": "chưa đăng nhập"}, status_code=401)
     return JSONResponse([
-        {"run_at": str(r["run_at"]), "status": r["status"], "message": r["message"],
+        {"id": r["id"], "run_at": str(r["run_at"]), "status": r["status"], "message": r["message"],
          "target_date": str(r["target_date"]) if r["target_date"] else None}
         for r in db.get_logs(account_id, 50)
     ])

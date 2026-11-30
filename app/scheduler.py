@@ -177,10 +177,21 @@ def plan_account(account_id: str) -> str:
            "Đã bật nhưng chưa xác định được giờ mở (sẽ thử lại ở chu kỳ planner)."
 
 
+def next_fire_time(account_id: str) -> datetime | None:
+    """Giờ job đăng ký kế tiếp của account (None nếu chưa lập lịch)."""
+    job = sched().get_job(f"fire-{account_id}")
+    return job.next_run_time if job else None
+
+
 def unplan_account(account_id: str) -> None:
     job = sched().get_job(f"fire-{account_id}")
     if job:
         job.remove()
+
+
+def _row_any(account_id: str) -> dict | None:
+    """Như _row_for nhưng không cần đang bật tự động (dùng cho 'Đăng ký ngay')."""
+    return db.config_row(account_id)
 
 
 def _row_for(account_id: str) -> dict | None:
@@ -191,22 +202,28 @@ def _row_for(account_id: str) -> dict | None:
 
 
 # ---------- fire (canh tới giây) ----------
-def fire(account_id: str, wait: bool = True) -> None:
+def fire(account_id: str, wait: bool = True, now_mode: bool = False) -> None:
+    """Đăng ký theo cấu hình đã lưu.
+
+    now_mode=True ("Đăng ký ngay"): không chờ giờ mở, không cần đang bật tự động, chỉ thử MỘT lượt
+    (iPOS từ chối thì báo ngay, không lặp lại vô ích)."""
     _running.add(account_id)
     try:
-        row = _do_fire(account_id, wait)
+        row = _do_fire(account_id, wait, now_mode)
     finally:
         _running.discard(account_id)
-    # lập lịch cho lần mở kế tiếp (sau khi bỏ cờ _running)
-    if row:
+    # lập lịch cho lần mở kế tiếp (sau khi bỏ cờ _running) - chỉ khi đang bật tự động
+    if row and row.get("enabled"):
         try:
             _plan_one(row)
         except Exception:  # noqa: BLE001
             log.exception("Không lập lịch được lần mở kế tiếp")
 
 
-def _do_fire(account_id: str, wait: bool = True) -> dict | None:
-    row = _row_for(account_id)
+def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False) -> dict | None:
+    row = _row_any(account_id) if now_mode else _row_for(account_id)
+    if now_mode:
+        wait = False
     if not row:
         log.info("fire %s: cấu hình không còn bật.", account_id)
         return None
@@ -238,28 +255,31 @@ def _do_fire(account_id: str, wait: bool = True) -> dict | None:
         db.add_log(account_id, "info", "Không có ca nào trong lịch.")
         return row
 
-    window = int(row["retry_window_seconds"])
+    window = 0 if now_mode else int(row["retry_window_seconds"])   # ngay: đúng một lượt
     interval = int(row["retry_interval_ms"]) / 1000.0
     deadline = time.monotonic() + window
     done: set[tuple[str, str]] = set()
+    errors: dict[tuple[str, str], str] = {}   # lý do lỗi gần nhất CỦA TỪNG CA
     db.add_log(account_id, "info", f"Bắt đầu đăng ký {len(targets)} ca lúc {datetime.now(TZ):%H:%M:%S}.")
 
-    while len(done) < len(targets) and time.monotonic() < deadline:
+    while True:   # luôn chạy ít nhất một lượt, kể cả khi window = 0
         for sid, name, d in targets:
             if (sid, d) in done:
                 continue
             try:
                 cli.register_shift(sid, d, store_id)
                 done.add((sid, d))
+                errors.pop((sid, d), None)
                 db.add_log(account_id, "ok", f"Đăng ký OK: {name or sid}", d, sid)
             except IposError as e:
-                last = str(e)
-        if len(done) < len(targets):
-            time.sleep(interval)
+                errors[(sid, d)] = str(e)
+        if len(done) >= len(targets) or time.monotonic() >= deadline:
+            break
+        time.sleep(interval)
 
     for sid, name, d in targets:
         if (sid, d) not in done:
-            db.add_log(account_id, "error", f"Thất bại: {name or sid} ({locals().get('last','hết thời gian')})", d, sid)
+            db.add_log(account_id, "error", f"Thất bại: {name or sid} ({errors.get((sid, d), 'hết thời gian')})", d, sid)
 
     db.add_log(account_id, "info", f"Xong: {len(done)}/{len(targets)} ca.")
     return row

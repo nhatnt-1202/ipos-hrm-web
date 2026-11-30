@@ -138,12 +138,24 @@ def enabled_configs() -> list[dict]:
                 where c.enabled=true and c.store_id is not null""")
 
 
+def config_row(account_id: str) -> dict | None:
+    """Cấu hình + tài khoản của 1 account, KHÔNG phụ thuộc đang bật tự động hay không."""
+    return q("""select c.*, a.hrm_username, a.hrm_password_enc, a.full_name
+                from configs c join accounts a on a.id=c.account_id
+                where c.account_id=%s and c.store_id is not null""", (account_id,), one=True)
+
+
 # ---- logs ----
 def add_log(account_id: str, status: str, message: str,
             target_date: str | None = None, shift_id: str | None = None) -> None:
     q("""insert into run_logs (account_id, status, message, target_date, shift_id)
          values (%s,%s,%s,%s,%s)""",
       (account_id, status, message, target_date, shift_id), write=True)
+
+
+def last_log_id(account_id: str) -> int:
+    row = q("select coalesce(max(id), 0) as m from run_logs where account_id=%s", (account_id,), one=True)
+    return int(row["m"]) if row else 0
 
 
 def get_logs(account_id: str, limit: int = 50) -> list[dict]:

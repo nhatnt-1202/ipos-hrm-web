@@ -249,13 +249,21 @@ rồi chạy `schema.sql` trong SQL Editor. Không cần sửa code.
 ## 10. Hướng dẫn sử dụng
 
 1. Mở web → **đăng nhập** bằng tài khoản iPOS HRM.
-2. Ở **Dashboard**: chọn **cửa hàng**, tick các **ca theo thứ** muốn đăng ký, chọn **tuần**
-   (hiện tại / kế tiếp).
-3. (Tuỳ chọn) mở **Tuỳ chọn nâng cao** để chỉnh: đăng nhập trước bao nhiêu giây, thử lại trong
-   bao lâu, nhịp thử lại.
-4. Bấm **Lưu cấu hình** → **Bật tự đăng ký**. Thẻ trạng thái sẽ hiện **"Lần bắn kế tiếp"**.
-5. Bấm **Chạy thử ngay** để kiểm tra không cần chờ tới giờ mở.
-6. Theo dõi kết quả ở **Nhật ký hoạt động**.
+2. Vào tab **Đăng ký ca**: chọn **cửa hàng** (chỉ hiện nơi bạn đang làm việc), chọn **tuần**
+   (hiện tại / kế tiếp), rồi tick các **ca theo thứ**. Mỗi ca hiện số chỗ còn lại.
+3. Chọn một trong hai nút:
+   - **Đăng ký tự động**: lưu lựa chọn và bật tự động. Hệ thống tự đăng ký đúng giờ mở đăng ký của iPOS
+     (toast báo lần bắn kế tiếp). Khi đã bật, nút đổi thành **Cập nhật tự động**.
+   - **Đăng ký ngay**: đăng ký các ca đang chọn lên iPOS ngay bây giờ (có hộp xác nhận), không cần bật tự động.
+     Chỉ thử một lượt; iPOS chưa mở đăng ký hoặc từ chối thì báo ngay lý do.
+4. (Tuỳ chọn) **Tuỳ chọn canh giờ**: đăng nhập trước bao nhiêu giây, thử lại trong bao lâu, nhịp thử lại.
+5. Tắt tự động ở nút **Tắt tự động** trên tab Tổng quan. Ở đó cũng có **Đăng ký ngay** cho các ca đã lưu.
+6. Theo dõi chi tiết ở tab **Nhật ký**.
+
+**Toast phản hồi.** Mọi thao tác đều báo kết quả thật, không phải chữ cố định: màu xanh là thành công,
+vàng là làm được một phần, đỏ là thất bại kèm lý do (ví dụ chưa chọn ca, cửa hàng không thuộc nơi làm việc,
+iPOS từ chối vì trùng giờ). "Đăng ký ngay" chạy nền nên toast hiện "Đang đăng ký…" rồi tự cập nhật khi có kết quả.
+Bấm vào toast có nút "Xem" sẽ mở tab Nhật ký.
 
 > Chỉ **nhân viên (STAFF)** mới đăng ký ca được; tài khoản chủ/quản lý (OWNER) iPOS không cho
 > tự đăng ký. Công ty cũng phải **bật cho phép nhân viên đăng ký** (phía iPOS).
@@ -281,7 +289,8 @@ Lưu ý:
 - Nếu cửa hàng không cho nhân viên xem số lượng (`is_view_number_employee_work_schedule`), app không hiện số chỗ.
 - Trạng thái mới kiểm chứng được `PENDING`. iPOS chỉ cho duyệt từ đầu tuần được đăng ký, nên các
   trạng thái khác hiển thị theo đúng tên iPOS trả về.
-- Test logic: `python -m unittest tests.test_overview -v` (không cần mạng/DB).
+- Chạy toàn bộ test (không cần mạng/DB): `python -m unittest discover -s tests -t . -v` hoặc từng nhóm
+  `tests.test_routes`, `tests.test_fire`, `tests.test_flash`, `tests.test_formparse`, `tests.test_overview`, `tests.test_stores`.
 
 ## 11. Tham chiếu API iPOS (đã kiểm chứng)
 

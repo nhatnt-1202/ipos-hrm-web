@@ -123,7 +123,7 @@
           <span>{{ "Tuần hiện tại" if cfg.target_week == 'this' else "Tuần kế tiếp" }}</span><span aria-hidden="true">·</span>
           <span>{{ picked_total }} ca</span>
         </p>
-        <form method="post" action="/toggle" class="mt-4" data-toast="{{ 'Đã tắt tự động' if cfg.enabled else 'Đã bật tự động' }}" data-busy>
+        <form method="post" action="/toggle" class="mt-4" data-busy>
           <button class="btn-light w-full">{{ 'Tắt tự động' if cfg.enabled else 'Bật tự động' }}</button>
         </form>
       </section>
@@ -136,7 +136,7 @@
         </a>
         <button type="button" data-open="run-sheet" class="card flex min-h-[4.5rem] items-center gap-3 px-4 py-3 text-left active:bg-slate-50 dark:active:bg-ink-800">
           <span class="grid h-10 w-10 flex-none place-items-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-200">{{ ico("play") }}</span>
-          <span class="text-sub text-slate-900 dark:text-slate-100">Chạy thử</span>
+          <span class="text-sub text-slate-900 dark:text-slate-100">Đăng ký ngay</span>
         </button>
       </section>
 
@@ -181,7 +181,7 @@
     </div>
 
     <!-- ===================== ĐĂNG KÝ CA ===================== -->
-    <form data-tab-panel="register" method="post" action="/save-config" data-toast="Đã lưu cấu hình" data-busy id="config-form">
+    <form data-tab-panel="register" method="post" action="/auto-register" data-busy id="config-form">
       <div class="space-y-5">
         <section class="card card-pad space-y-4">
           <div>
@@ -205,6 +205,7 @@
             <h2 id="shifts-h" class="t-section">Chọn ca theo thứ</h2>
             <span class="t-meta" aria-live="polite"><span id="picked-total">{{ picked_total }}</span> ca đã chọn</span>
           </div>
+          <p class="t-caption mb-3"><strong class="font-medium">Đăng ký tự động</strong>: hệ thống tự đăng ký đúng giờ mở của iPOS. <strong class="font-medium">Đăng ký ngay</strong>: đăng ký các ca đã chọn lên iPOS ngay bây giờ.</p>
 
           <!-- Dải chọn thứ (mobile) -->
           <div id="day-strip" class="card mb-3 flex gap-1 p-1 lg:hidden" role="group" aria-label="Chọn thứ">
@@ -252,8 +253,8 @@
       <!-- Thanh hành động cố định, nằm trên thanh điều hướng -->
       <div class="fixed inset-x-0 z-20 border-t divider bg-white/95 px-4 py-3 backdrop-blur dark:bg-ink-900/95 lg:static lg:mt-5 lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:backdrop-blur-none" style="bottom: calc(4rem + env(safe-area-inset-bottom))" data-save-bar>
         <div class="mx-auto flex max-w-3xl gap-3 lg:max-w-none lg:justify-end">
-          <button type="button" data-open="run-sheet" class="btn-secondary flex-none">{{ ico("play", "h-4 w-4") }}Chạy thử</button>
-          <button type="submit" class="btn-primary flex-1 lg:flex-none lg:px-8">Lưu cấu hình</button>
+          <button type="button" id="now-open" class="btn-secondary flex-none">{{ ico("play", "h-4 w-4") }}Đăng ký ngay</button>
+          <button type="submit" formaction="/auto-register" class="btn-primary flex-1 lg:flex-none lg:px-8">{{ "Cập nhật tự động" if cfg.enabled else "Đăng ký tự động" }}</button>
         </div>
       </div>
 
@@ -270,6 +271,20 @@
           <button type="button" data-close class="btn-primary w-full">Xong</button>
         </div>
       </dialog>
+
+      <!-- Bottom sheet: xác nhận Đăng ký ngay (nút gửi thuộc form nên đăng ký đúng các ca đang chọn) -->
+      <dialog id="now-sheet" class="sheet" aria-labelledby="now-h">
+        <div class="space-y-4 px-5 pb-5 pt-4">
+          <div>
+            <h2 id="now-h" class="t-section">Đăng ký ngay?</h2>
+            <p class="t-body mt-1">Hệ thống sẽ đăng ký <strong class="font-medium"><span id="now-count">0</span> ca</strong> đã chọn lên iPOS ngay bây giờ. Nếu iPOS chưa mở đăng ký, các ca sẽ bị từ chối.</p>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <button type="button" data-close class="btn-secondary">Huỷ</button>
+            <button type="submit" formaction="/register-now" class="btn-primary">Đăng ký ngay</button>
+          </div>
+        </div>
+      </dialog>
     </form>
 
     <!-- ===================== NHẬT KÝ ===================== -->
@@ -284,7 +299,7 @@
       <div class="card px-6 py-12 text-center">
         <span class="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-400 dark:bg-ink-800">{{ ico("logs") }}</span>
         <p class="text-sub text-slate-900 dark:text-slate-100">Chưa có nhật ký</p>
-        <p class="t-caption mt-1">Bấm “Chạy thử” để kiểm tra cấu hình.</p>
+        <p class="t-caption mt-1">Kết quả mỗi lần đăng ký sẽ hiện ở đây.</p>
       </div>
       {% endif %}
     </div>
@@ -330,21 +345,21 @@
   </main>
 </div>
 
-<!-- Bottom sheet: xác nhận chạy thử (form riêng, tránh bấm nhầm) -->
+<!-- Bottom sheet: xác nhận đăng ký ngay các ca đã lưu (form riêng, tránh bấm nhầm) -->
 <dialog id="run-sheet" class="sheet" aria-labelledby="run-h">
-  <form method="post" action="/run-now" class="space-y-4 px-5 pb-5 pt-4" data-toast="Đã gửi lệnh chạy thử" data-busy>
+  <form method="post" action="/run-now" class="space-y-4 px-5 pb-5 pt-4" data-busy>
     <div>
-      <h2 id="run-h" class="t-section">Chạy thử ngay?</h2>
-      <p class="t-body mt-1">Hệ thống sẽ đăng ký ca ngay bây giờ theo cấu hình <strong class="font-medium">đã lưu</strong>, không chờ giờ mở. Nếu vừa chỉnh ca, hãy lưu trước.</p>
+      <h2 id="run-h" class="t-section">Đăng ký ngay?</h2>
+      <p class="t-body mt-1">Hệ thống sẽ đăng ký các ca <strong class="font-medium">đã lưu</strong> lên iPOS ngay bây giờ, không chờ giờ mở và không cần bật tự động. Muốn đổi ca, hãy chọn lại ở tab Đăng ký ca.</p>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <button type="button" data-close class="btn-secondary">Huỷ</button>
-      <button type="submit" class="btn-primary">Chạy ngay</button>
+      <button type="submit" class="btn-primary">Đăng ký ngay</button>
     </div>
   </form>
 </dialog>
 
-<div id="toast" role="status" aria-live="polite" class="pointer-events-none fixed inset-x-4 z-40 mx-auto hidden max-w-sm rounded-lg bg-slate-900 px-4 py-3 text-center text-sub text-white shadow-pop dark:bg-slate-100 dark:text-slate-900" style="bottom: calc(5rem + env(safe-area-inset-bottom))"></div>
+{% include "partials/toast.html" %}
 
 <script>
 (function () {
@@ -398,24 +413,15 @@
     d.addEventListener('click', function (e) { if (e.target === d) d.close(); });
   });
 
-  /* Phản hồi: trạng thái đang xử lý + toast sau khi tải lại */
+  /* Phản hồi: trạng thái đang xử lý (toast kết quả do partials/toast.html hiển thị) */
   $$('form[data-busy]').forEach(function (f) {
     f.addEventListener('submit', function (e) {
       if (f.dataset.sent) { e.preventDefault(); return; }
       f.dataset.sent = '1';
       var b = e.submitter; if (b) { b.textContent = 'Đang xử lý…'; b.classList.add('opacity-70'); }
-      try { if (f.dataset.toast) sessionStorage.setItem('ipa_toast', f.dataset.toast); } catch (x) {}
     });
   });
   window.addEventListener('pageshow', function () { $$('form[data-sent]').forEach(function (f) { delete f.dataset.sent; }); });
-  try {
-    var msg = sessionStorage.getItem('ipa_toast');
-    if (msg) {
-      sessionStorage.removeItem('ipa_toast');
-      var el = document.getElementById('toast'); el.textContent = msg; el.classList.remove('hidden');
-      setTimeout(function () { el.classList.add('hidden'); }, 2800);
-    }
-  } catch (e) {}
 })();
 </script>
 <style>
