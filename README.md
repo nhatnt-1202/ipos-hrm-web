@@ -265,6 +265,11 @@ vàng là làm được một phần, đỏ là thất bại kèm lý do (ví d�
 iPOS từ chối vì trùng giờ). "Đăng ký ngay" chạy nền nên toast hiện "Đang đăng ký…" rồi tự cập nhật khi có kết quả.
 Bấm vào toast có nút "Xem" sẽ mở tab Nhật ký.
 
+**Dữ liệu luôn mới.** Mỗi lần đổi tab (hoặc bấm lại tab đang mở, hoặc quay lại trang) dashboard tự làm mới
+dữ liệu mà không tải lại cả trang: trạng thái tự động, giờ bắn kế tiếp, nhật ký, cài đặt (đọc nhanh từ
+`/dashboard?fast=1`, không gọi iPOS) và số chỗ, ca đã đăng ký, thông báo, hồ sơ từ iPOS (`/api/overview`).
+Lựa chọn ca bạn đang chọn dở ở tab Đăng ký ca được giữ nguyên.
+
 > Chỉ **nhân viên (STAFF)** mới đăng ký ca được; tài khoản chủ/quản lý (OWNER) iPOS không cho
 > tự đăng ký. Công ty cũng phải **bật cho phép nhân viên đăng ký** (phía iPOS).
 

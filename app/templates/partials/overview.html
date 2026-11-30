@@ -140,7 +140,7 @@
   function mountHome(d) {
     var home = panel('home'); if (!home) return;
     var old = document.getElementById('ov-home'); if (old) old.remove();
-    var box = h('div', 'space-y-5', [cardWindow(d), cardRegs(d)]); box.id = 'ov-home';
+    var box = h('div', 'space-y-5', [cardWindow(d), cardRegs(d)]); box.id = 'ov-home'; box.setAttribute('data-injected', '1');
     var hero = home.querySelector('section[aria-labelledby="next-h"]');
     if (hero && hero.parentNode === home) hero.insertAdjacentElement('afterend', box); else home.insertBefore(box, home.children[1] || null);
   }
@@ -148,7 +148,7 @@
   /* ---------- số chỗ ở tab Đăng ký ca ---------- */
   function slotBadge(s) {
     var wrap = h('span', 'mt-1 flex flex-wrap gap-1', []);
-    wrap.setAttribute('data-ov-slot', '1');
+    wrap.setAttribute('data-ov-slot', '1'); wrap.setAttribute('data-injected', '1');
     if (s.max != null && s.registered != null) {
       var txt = s.left === 0 ? 'Đầy ' + s.registered + '/' + s.max : 'Còn ' + s.left + '/' + s.max + ' chỗ';
       var cls = s.left === 0 ? TONE.err : (s.left <= 2 ? AMBER : TONE.off);
@@ -168,7 +168,7 @@
       var failed = d.errors && d.errors.slots;
       var txt = failed ? 'Không tải được số chỗ từ iPOS.' :
         'Số chỗ tuần ' + (d.window && d.window.slot_week ? fmtDate(d.window.slot_week.start) + ' – ' + fmtDate(d.window.slot_week.end) : '') + ' (theo iPOS, cập nhật ' + fmtTime(d.generated_at) + ')';
-      var note = h('p', 't-caption mb-2', [txt]); note.id = 'ov-slot-note';
+      var note = h('p', 't-caption mb-2', [txt]); note.id = 'ov-slot-note'; note.setAttribute('data-injected', '1');
       heading.parentNode.insertAdjacentElement('afterend', note);
     }
     reg.querySelectorAll('input[name="pick"]').forEach(function (inp) {
@@ -195,7 +195,7 @@
       row('Công ty', p.company || '—'), row('Vai trò', p.role || '—'), row('Loại hợp đồng', p.type || '—'),
       row('Ngày vào làm', fmtDateFull(p.join_date)), row('Trạng thái', st)
     ]);
-    var sec = h('section', '', [h('h2', 't-section mb-2', ['Thông tin từ iPOS']), dl]); sec.id = 'ov-account';
+    var sec = h('section', '', [h('h2', 't-section mb-2', ['Thông tin từ iPOS']), dl]); sec.id = 'ov-account'; sec.setAttribute('data-injected', '1');
     var first = acc.querySelector('section'); if (first) first.insertAdjacentElement('afterend', sec); else acc.prepend(sec);
   }
 
@@ -220,24 +220,26 @@
     var old = document.getElementById('ov-home'); if (old) old.remove();
     var btn = h('button', 'btn-secondary mt-3', ['Thử lại']); btn.type = 'button'; btn.addEventListener('click', function () { load(true); });
     var box = h('section', 'card card-pad', [h('h2', 't-section', ['Chưa tải được thông tin từ iPOS']), h('p', 't-caption mt-1', [msg || 'Vui lòng thử lại.']), btn]);
-    box.id = 'ov-home';
+    box.id = 'ov-home'; box.setAttribute('data-injected', '1');
     var hero = home.querySelector('section[aria-labelledby="next-h"]');
     if (hero && hero.parentNode === home) hero.insertAdjacentElement('afterend', box); else home.appendChild(box);
   }
   function load(force) {
-    if (state.loading) return; state.loading = true;
-    fetch(API + (force ? '?refresh=1' : ''), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+    if (state.loading) return Promise.resolve('đang tải');
+    state.loading = true;
+    return fetch(API + (force ? '?refresh=1' : ''), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
       .then(function (r) { if (!r.ok) throw new Error(r.status === 401 ? 'Phiên đăng nhập đã hết hạn.' : 'Máy chủ trả lỗi ' + r.status); return r.json(); })
       .then(function (d) { state.data = d; mountHome(d); mountSlots(d); mountNotifications(d); mountAccount(d); tick(); })
       .catch(function (e) { if (!state.data) showError(e.message); })
       .then(function () { state.loading = false; });
   }
+  window.ipaOverview = { load: load };   // để partials/refresh.html làm mới khi đổi tab
 
   function init() {
     var home = panel('home');
     if (home && !document.getElementById('ov-home')) {
       var hero = home.querySelector('section[aria-labelledby="next-h"]');
-      var sk = h('div', 'space-y-5', [skeleton('a', 'Giờ mở đăng ký')]); sk.id = 'ov-home';
+      var sk = h('div', 'space-y-5', [skeleton('a', 'Giờ mở đăng ký')]); sk.id = 'ov-home'; sk.setAttribute('data-injected', '1');
       if (hero && hero.parentNode === home) hero.insertAdjacentElement('afterend', sk);
     }
     load(false);

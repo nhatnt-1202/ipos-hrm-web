@@ -1,0 +1,111 @@
+{# Làm mới dữ liệu mỗi khi đổi tab (và khi quay lại trang), KHÔNG tải lại cả trang.
+   1) Lấy /dashboard?fast=1 (chỉ đọc DB, rất nhanh) rồi "vá" vào trang đang mở: thanh trạng thái, thanh điều hướng,
+      tab Tổng quan, Nhật ký, Tài khoản. Vá theo từng phần tử nên các nút/hộp thoại đang hoạt động vẫn giữ nguyên.
+   2) Gọi lại dữ liệu iPOS (số chỗ, ca đã đăng ký, thông báo, hồ sơ) qua window.ipaOverview.
+   Tab Đăng ký ca (form chọn ca) KHÔNG bị vá để không mất lựa chọn đang chọn dở. #}
+<script>
+(function () {
+  'use strict';
+  var MIN_GAP = 700, running = false, last = 0, lastOverview = 0, failedOnce = false;
+  var PANELS = ['home', 'logs', 'account'];          // tab chỉ chứa dữ liệu từ server -> vá được
+  var SKIP_IDS = { 'today-text': 1 };                // phần tử do JS của trang tự điền
+
+  /* ---------- vá DOM ---------- */
+  function visible(n) {
+    if (n.nodeType === 8) return false;                                          // chú thích
+    if (n.nodeType === 3) return !/^\s*$/.test(n.nodeValue);                     // bỏ khoảng trắng thuần
+    if (n.nodeType !== 1) return false;
+    return !(n.hasAttribute('data-injected') || n.tagName === 'SCRIPT' || n.tagName === 'DIALOG');
+  }
+  function kids(n) { return Array.prototype.filter.call(n.childNodes, visible); }
+  function sameKind(a, b) { return a.nodeType === b.nodeType && (a.nodeType !== 1 || a.tagName === b.tagName); }
+  function syncAttrs(live, fresh) {
+    Array.prototype.slice.call(fresh.attributes).forEach(function (a) {
+      if (live.getAttribute(a.name) !== a.value) live.setAttribute(a.name, a.value);
+    });
+    Array.prototype.slice.call(live.attributes).forEach(function (a) {
+      if (!fresh.hasAttribute(a.name)) live.removeAttribute(a.name);
+    });
+  }
+  function morph(live, fresh) {
+    if (live.nodeType === 3) { if (live.nodeValue !== fresh.nodeValue) live.nodeValue = fresh.nodeValue; return; }
+    if (live.nodeType !== 1 || (live.id && SKIP_IDS[live.id])) return;
+    syncAttrs(live, fresh);
+    var a = kids(live), b = kids(fresh), i;
+    for (i = 0; i < b.length; i++) {
+      if (i >= a.length) live.appendChild(document.importNode(b[i], true));
+      else if (sameKind(a[i], b[i])) morph(a[i], b[i]);
+      else live.replaceChild(document.importNode(b[i], true), a[i]);
+    }
+    for (i = a.length - 1; i >= b.length; i--) live.removeChild(a[i]);
+  }
+  function panel(root, name) { return root.querySelector('[data-tab-panel="' + name + '"]:not(h1)'); }
+
+  /* JS của trang tự đánh dấu "hôm nay" trong danh sách tuần; sau khi vá phải đánh dấu lại */
+  function markToday() {
+    var wd = (new Date().getDay() + 6) % 7;
+    Array.prototype.forEach.call(document.querySelectorAll('.week-row'), function (r) {
+      var on = +r.getAttribute('data-wd') === wd, tag = r.querySelector('.today-tag');
+      if (on) r.setAttribute('data-today', 'true'); else r.removeAttribute('data-today');
+      if (tag) tag.classList.toggle('hidden', !on);
+    });
+  }
+
+  function apply(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    [['header', 'header'], ['nav[aria-label="Điều hướng chính"]', 'nav']].forEach(function (p) {
+      var l = document.querySelector(p[0]), f = doc.querySelector(p[0]);
+      if (l && f) morph(l, f);
+    });
+    PANELS.forEach(function (name) {
+      var l = panel(document, name), f = panel(doc, name);
+      if (l && f) morph(l, f);
+    });
+    // nhãn nút chính ở tab Đăng ký ca ("Đăng ký tự động" <-> "Cập nhật tự động")
+    var lb = document.querySelector('button[formaction="/auto-register"]'), fb = doc.querySelector('button[formaction="/auto-register"]');
+    if (lb && fb && !lb.closest('form[data-sent]') && lb.textContent !== fb.textContent) lb.textContent = fb.textContent;
+    markToday();
+  }
+
+  /* ---------- thanh tiến trình mảnh ---------- */
+  var bar = document.createElement('div');
+  bar.setAttribute('data-injected', '1'); bar.setAttribute('aria-hidden', 'true'); bar.hidden = true;
+  bar.className = 'pointer-events-none fixed inset-x-0 top-0 z-[60] h-0.5 animate-pulse bg-brand-500';
+  document.body.appendChild(bar);
+
+  /* ---------- làm mới ---------- */
+  function fetchState() {
+    return fetch('/dashboard?fast=1', { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'text/html' } })
+      .then(function (r) {
+        if (r.redirected && /\/login/.test(r.url)) { location.href = '/login'; throw new Error('hết phiên'); }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      })
+      .then(apply);
+  }
+  function refresh() {
+    if (running || Date.now() - last < MIN_GAP) return;
+    running = true; bar.hidden = false;
+    var jobs = [fetchState()];
+    if (window.ipaOverview && Date.now() - lastOverview > 5000) {            // đổi tab liên tục thì không gọi iPOS dồn dập
+      lastOverview = Date.now();
+      jobs.push(window.ipaOverview.load(true));
+    }
+    Promise.all(jobs.map(function (p) { return p.then(function () { return true; }, function () { return false; }); }))
+      .then(function (ok) {
+        running = false; last = Date.now(); bar.hidden = true;
+        if (!ok[0]) {                                                         // phần cốt lõi lỗi: báo một lần, vẫn giữ dữ liệu cũ
+          if (!failedOnce && window.ipaToast) window.ipaToast('warn', 'Không làm mới được dữ liệu. Đang hiển thị dữ liệu cũ.');
+          failedOnce = true;
+        } else { failedOnce = false; }
+      });
+  }
+
+  window.addEventListener('hashchange', refresh);                              // đổi tab
+  Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (a) {
+    a.addEventListener('click', refresh);                                      // bấm lại đúng tab đang mở cũng làm mới
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  window.ipaRefresh = refresh;
+})();
+</script>

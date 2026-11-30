@@ -104,19 +104,12 @@ def logout():
 
 
 # ---------------- dashboard ----------------
-@app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request):
-    account_id = current_account_id(request)
-    if not account_id:
-        return RedirectResponse("/login", status_code=302)
-    acc = db.get_account(account_id)
-    cfg = db.get_config(account_id) or {}
-
-    stores, grid, err = [], {}, ""
+def _load_from_ipos(account_id: str) -> tuple[list, dict, str]:
+    """Danh sách cửa hàng (chỉ nơi đang làm việc) và ca theo thứ cho 7 ngày tới, lấy từ iPOS. Trả (stores, grid, lỗi)."""
+    stores, grid = [], {}
     try:
         cli = _client_for(account_id)
-        stores = cli.stores(working_only=True)   # chỉ cửa hàng đang làm việc
-        # gom ca theo thứ cho 7 ngày tới
+        stores = cli.stores(working_only=True)
         today = datetime.now(TZ).date()
         for i in range(7):
             d = today + timedelta(days=i)
@@ -131,7 +124,32 @@ def dashboard(request: Request):
                     grid[d.weekday()].append(s)
                     seen.add(s["shift_id"])
     except IposError as e:
-        err = f"Không tải được dữ liệu từ iPOS: {e}"
+        return stores, grid, f"Không tải được dữ liệu từ iPOS: {e}"
+    return stores, grid, ""
+
+
+_dash_cache: dict[str, tuple[list, dict]] = {}   # account_id -> (stores, grid) của lần dựng ĐẦY ĐỦ gần nhất
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard(request: Request, fast: int = 0):
+    """Trang chính. `?fast=1` chỉ làm mới phần phụ thuộc DB (trạng thái, giờ bắn kế tiếp, nhật ký, cài đặt),
+    KHÔNG gọi iPOS (danh sách cửa hàng/ca lấy từ lần dựng đầy đủ gần nhất) nên phản hồi rất nhanh.
+    Trình duyệt dùng nó để làm mới dữ liệu mỗi khi đổi tab (xem partials/refresh.html)."""
+    account_id = current_account_id(request)
+    if not account_id:
+        return RedirectResponse("/login", status_code=302)
+    acc = db.get_account(account_id)
+    cfg = db.get_config(account_id) or {}
+
+    stores, grid, err = [], {}, ""
+    cached = _dash_cache.get(account_id) if fast else None
+    if cached:
+        stores, grid = cached
+    else:
+        stores, grid, err = _load_from_ipos(account_id)
+        if not err:
+            _dash_cache[account_id] = (stores, grid)
 
     if not err and cfg.get("store_id") and stores and not any(s["id"] == cfg["store_id"] for s in stores):
         err = "Cửa hàng đã lưu không còn nằm trong nơi bạn đang làm việc. Hãy chọn lại cửa hàng."
@@ -140,7 +158,7 @@ def dashboard(request: Request):
     job = scheduler.sched().get_job(f"fire-{account_id}") if cfg.get("enabled") else None
     next_run = f"{job.next_run_time:%Y-%m-%d %H:%M:%S}" if job and job.next_run_time else None
 
-    raw_flash = request.cookies.get(flash.COOKIE)
+    raw_flash = None if fast else request.cookies.get(flash.COOKIE)   # bản nhanh không "ăn" mất toast của lần tải trang
     resp = templates.TemplateResponse("dashboard.html", {
         "request": request, "acc": acc, "cfg": cfg, "stores": stores,
         "grid": grid, "weekday_labels": WEEKDAY_LABELS, "selected": selected,
@@ -148,6 +166,8 @@ def dashboard(request: Request):
     })
     if raw_flash:
         resp.delete_cookie(flash.COOKIE, path="/")   # chỉ hiện đúng một lần
+    if fast:
+        resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
