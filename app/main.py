@@ -115,7 +115,7 @@ def dashboard(request: Request):
     stores, grid, err = [], {}, ""
     try:
         cli = _client_for(account_id)
-        stores = cli.stores()
+        stores = cli.stores(working_only=True)   # chỉ cửa hàng đang làm việc
         # gom ca theo thứ cho 7 ngày tới
         today = datetime.now(TZ).date()
         for i in range(7):
@@ -133,6 +133,8 @@ def dashboard(request: Request):
     except IposError as e:
         err = f"Không tải được dữ liệu từ iPOS: {e}"
 
+    if not err and cfg.get("store_id") and stores and not any(s["id"] == cfg["store_id"] for s in stores):
+        err = "Cửa hàng đã lưu không còn nằm trong nơi bạn đang làm việc. Hãy chọn lại cửa hàng."
     selected = {(it["weekday"], it["shift_id"]) for it in (cfg.get("items") or [])}
     logs = db.get_logs(account_id, 30)
     job = scheduler.sched().get_job(f"fire-{account_id}") if cfg.get("enabled") else None
@@ -155,11 +157,13 @@ async def save_config(request: Request):
     store_name = None
     if store_id:
         try:
-            for s in _client_for(account_id).stores():
-                if s["id"] == store_id:
-                    store_name = s.get("store_name")
+            match = [s for s in _client_for(account_id).stores(working_only=True) if s["id"] == store_id]
+            if match:
+                store_name = match[0].get("store_name")
+            else:
+                store_id = None   # không thuộc nơi đang làm việc -> không nhận
         except IposError:
-            pass
+            pass   # không kiểm tra được thì giữ nguyên lựa chọn
     # items: các checkbox tên "pick" value "weekday|shift_id|shift_name"
     items = []
     for raw in form.getlist("pick"):

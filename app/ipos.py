@@ -79,8 +79,28 @@ class IposClient:
         self.full_name = " ".join(x for x in [info.get("first_name"), info.get("last_name")] if x) or username
 
     # -- data --
-    def stores(self) -> list[dict]:
-        return self._get("/store/list").get("data", [])
+    def working_store_ids(self) -> set[str] | None:
+        """Các cửa hàng nhân viên ĐANG LÀM VIỆC (employee_info.store_working_id).
+
+        Chưa có danh sách thì dùng cửa hàng chính (store_id). Trả None nếu iPOS không cho biết gì."""
+        ei = self.me().get("employee_info") or {}
+        ids = {i for i in (ei.get("store_working_id") or []) if i}
+        if not ids and ei.get("store_id"):
+            ids = {ei["store_id"]}
+        return ids or None
+
+    def stores(self, working_only: bool = False) -> list[dict]:
+        """Danh sách cửa hàng. working_only=True chỉ lấy nơi nhân viên đang làm việc
+        (store/list trả cả cửa hàng khác của công ty). Không xác định được thì trả đủ, tránh làm trống giao diện."""
+        every = self._get("/store/list").get("data", []) or []
+        if not working_only:
+            return every
+        try:
+            ids = self.working_store_ids()
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không lấy được cửa hàng đang làm việc, hiển thị đủ: %s", e)
+            return every
+        return [s for s in every if s.get("id") in ids] if ids else every
 
     def register_config_by_day(self, date_in: str) -> dict:
         body = self._get("/work-schedule-config/get-by-employee-v2", {"date_in": date_in})
