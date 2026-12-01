@@ -90,12 +90,19 @@ class Fire(unittest.TestCase):
         self.assertEqual(FakeIpos.calls, ["A", "B"])
 
     def test_tu_dong_van_thu_lai_trong_cua_so(self):
-        self.use(retry_window_seconds=1, retry_interval_ms=1)
-        FakeIpos.fail = {"B": "chưa mở"}
-        with mock.patch("app.scheduler.time.monotonic", side_effect=[0, 0, 0.5, 1.5]):   # vào vòng 2 lần rồi hết hạn
+        self.use(retry_window_seconds=30, retry_interval_ms=1)
+        FakeIpos.fail = {"B": "Thời gian đăng kí lịch làm việc là ..."}
+        orig = FakeIpos.register_shift
+
+        def flaky(this, shift_id, date_in, store_id):   # B bị từ chối 2 lần rồi được nhận
+            if shift_id == "B" and FakeIpos.calls.count("B") >= 2:
+                FakeIpos.fail = {}
+            return orig(this, shift_id, date_in, store_id)
+        with mock.patch.object(FakeIpos, "register_shift", flaky):
             S.fire(ACC, False)
-        self.assertGreater(FakeIpos.calls.count("B"), 1)
+        self.assertEqual(FakeIpos.calls.count("B"), 3)
         self.assertEqual(FakeIpos.calls.count("A"), 1)                                    # ca đã xong không bị gửi lại
+        self.assertIn("Xong: 2/2 ca.", self.msgs("info"))
 
     def test_dang_nhap_loi(self):
         self.use()

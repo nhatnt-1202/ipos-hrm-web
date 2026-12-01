@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import time
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, date, time as dtime
 
+import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import db
@@ -119,9 +122,12 @@ def target_week_start(target_week: str, ref: date) -> date:
     return monday + timedelta(days=7) if target_week != "this" else monday
 
 
-def target_dates(items: list[dict], target_week: str) -> list[tuple[str, str, str]]:
-    """-> [(shift_id, shift_name, 'YYYY-MM-DD')]"""
-    monday = target_week_start(target_week, datetime.now(TZ).date())
+def target_dates(items: list[dict], target_week: str, ref: date | None = None) -> list[tuple[str, str, str]]:
+    """-> [(shift_id, shift_name, 'YYYY-MM-DD')]. `ref` = ngày tham chiếu (mặc định hôm nay).
+
+    Tự động thì truyền NGÀY MỞ đăng ký: job bắt đầu gửi sớm trước giờ mở, vd 23:59:59 Chủ nhật cho lần
+    mở 0h Thứ 2, nếu lấy 'hôm nay' sẽ ra nhầm tuần."""
+    monday = target_week_start(target_week, ref or datetime.now(TZ).date())
     out = []
     for it in items:
         try:
@@ -252,48 +258,143 @@ def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False) -> dict
         db.add_log(account_id, "info", "Không có ca nào trong lịch.")
         return row
 
-    # chờ chính xác tới giây mở
+    open_dt = None
     if wait:
         open_dt, _src = compute_open(cli.store_config(store_id), datetime.now(TZ),
                                      grace=int(row["retry_window_seconds"]))
-        if open_dt:
-            _precise_sleep_until(open_dt)
 
-    # Tuần mục tiêu phải tính TỪ THỜI ĐIỂM MỞ (sau khi chờ), không phải lúc job bắt đầu chờ:
-    # vd mở 0h Thứ 2, job chạy 23:58 Chủ nhật -> "tuần kế tiếp" phải tính từ Thứ 2.
-    targets = target_dates(items, effective_target_week(row))
+    # Tuần mục tiêu tính theo NGÀY MỞ (không phải lúc job chạy): vd mở 0h Thứ 2 mà job bắt đầu gửi
+    # từ 23:59:59 Chủ nhật thì "tuần kế tiếp" vẫn phải tính từ Thứ 2.
+    targets = target_dates(items, effective_target_week(row), open_dt.date() if open_dt else None)
     if not targets:
         db.add_log(account_id, "info", "Không có ca nào trong lịch.")
         return row
 
-    window = 0 if now_mode else int(row["retry_window_seconds"])   # ngay: đúng một lượt
-    interval = int(row["retry_interval_ms"]) / 1000.0
-    deadline = time.monotonic() + window
-    done: set[tuple[str, str]] = set()
-    errors: dict[tuple[str, str], str] = {}   # lý do lỗi gần nhất CỦA TỪNG CA
-    db.add_log(account_id, "info", f"Bắt đầu đăng ký {len(targets)} ca lúc {datetime.now(TZ):%H:%M:%S}.")
+    def on_start():
+        db.add_log(account_id, "info", f"Bắt đầu đăng ký {len(targets)} ca lúc {datetime.now(TZ):%H:%M:%S}.")
 
-    while True:   # luôn chạy ít nhất một lượt, kể cả khi window = 0
-        for sid, name, d in targets:
-            if (sid, d) in done:
-                continue
-            try:
-                cli.register_shift(sid, d, store_id)
-                done.add((sid, d))
-                errors.pop((sid, d), None)
-                db.add_log(account_id, "ok", f"Đăng ký OK: {name or sid}", d, sid)
-            except IposError as e:
-                errors[(sid, d)] = str(e)
-        if len(done) >= len(targets) or time.monotonic() >= deadline:
-            break
-        time.sleep(interval)
+    def on_ok(sid, name, d):
+        db.add_log(account_id, "ok", f"Đăng ký OK: {name or sid}", d, sid)
+
+    res = grab(cli, store_id, targets, open_at=open_dt,
+               window=0 if now_mode else int(row["retry_window_seconds"]),   # ngay: đúng một lượt
+               interval=int(row["retry_interval_ms"]) / 1000.0, on_start=on_start, on_ok=on_ok)
 
     for sid, name, d in targets:
-        if (sid, d) not in done:
-            db.add_log(account_id, "error", f"Thất bại: {name or sid} ({errors.get((sid, d), 'hết thời gian')})", d, sid)
-
-    db.add_log(account_id, "info", f"Xong: {len(done)}/{len(targets)} ca.")
+        if (sid, d) not in res.done:
+            db.add_log(account_id, "error",
+                       f"Thất bại: {name or sid} ({res.errors.get((sid, d), 'hết thời gian')})", d, sid)
+    db.add_log(account_id, "info", f"Xong: {len(res.done)}/{len(targets)} ca.")
     return row
+
+
+# ---------- giành ca (dùng chung cho tự động và "Đăng ký ngay") ----------
+# Đã đo trên iPOS thật (12/2026):
+#  - Có nhiều máy chủ phía sau, đồng hồ lệch nhau ~1s: KHÔNG thể biết chính xác "giờ mở" theo iPOS.
+#    -> bắt đầu gửi sớm BURST_EARLY_S trước giờ mở, nhịp dày trong giai đoạn dồn; gửi sớm chỉ bị từ chối.
+#  - Khoá theo (nhân viên, ca, ngày): gửi trùng cùng ca song song -> "Đang xử lý..."; KHÁC ca song song thì
+#    đều nhận (3 ca: ~130ms song song so với ~600ms tuần tự). -> mỗi ca một luồng, mỗi ca chỉ 1 request bay.
+#  - Đăng ký lại ca đã có -> vẫn OK (an toàn khi thử lại).
+#  - Hết chỗ (hoặc ca không mở cho ngày đó): "Ca làm việc đã đủ số lượng đăng ký."
+BURST_EARLY_S = 1.0       # bắt đầu gửi trước giờ mở
+BURST_AFTER_S = 3.0       # giai đoạn dồn kéo dài tới giờ mở + ngần này giây
+BURST_INTERVAL_S = 0.2    # nhịp gửi trong giai đoạn dồn (mỗi ca)
+BUSY_RETRY_S = 0.15       # "Đang xử lý" -> thử lại ngay sau chừng này
+MAX_WORKERS = 10          # số ca gửi song song tối đa (tránh dồn quá nhiều request cùng lúc)
+WARM_BEFORE_S = 3.0       # mở sẵn kết nối TLS ngần này giây trước khi bắt đầu gửi
+
+NOT_OPEN, FULL, BUSY, FATAL, NETWORK, OTHER = "not_open", "full", "busy", "fatal", "network", "other"
+
+
+def classify(msg: str) -> str:
+    """Phân loại lỗi đăng ký của iPOS để quyết định có thử lại không và nhịp bao nhiêu."""
+    m = (msg or "").lower()
+    if "đang xử lý" in m:
+        return BUSY
+    if "đủ số lượng" in m:
+        return FULL
+    if "thời gian đăng kí" in m or "thời gian đăng ký" in m or "muộn nhất" in m or "chưa mở" in m:
+        return NOT_OPEN
+    if "dữ liệu không hợp lệ" in m or "không cho phép" in m:
+        return FATAL          # sai ca/cửa hàng: thử lại không bao giờ thành công
+    return OTHER
+
+
+class GrabResult:
+    def __init__(self):
+        self.done: set[tuple[str, str]] = set()
+        self.errors: dict[tuple[str, str], str] = {}   # lý do lỗi gần nhất CỦA TỪNG CA
+        self.attempts = 0
+        self.ok_at: dict[tuple[str, str], float] = {}  # time.monotonic() lúc ca được nhận
+
+
+def grab(cli, store_id: str, targets: list[tuple[str, str, str]], *, open_at: datetime | None = None,
+         window: float = 0, interval: float = 0.4, on_start=None, on_ok=None) -> GrabResult:
+    """Giành các ca `targets` = [(shift_id, tên, 'YYYY-MM-DD')], mỗi ca một luồng.
+
+    open_at: giờ mở (None = gửi ngay). Có giờ mở thì chờ tới open_at - BURST_EARLY_S rồi gửi dồn.
+    window: số giây (tính từ giờ mở) tiếp tục thử lại; 0 = mỗi ca đúng một lượt ("Đăng ký ngay").
+    Hết chỗ vẫn thử lại tới hết `window` (người khác có thể huỷ); lỗi sai dữ liệu thì dừng ca đó ngay."""
+    res = GrabResult()
+    lock = threading.Lock()
+    # mỗi ca một client (Session riêng, cùng token): không luồng nào dùng chung kết nối
+    clients = [cli.clone() if hasattr(cli, "clone") else cli for _ in targets]
+
+    open_mono = time.monotonic()
+    if open_at is not None:
+        start_at = open_at - timedelta(seconds=BURST_EARLY_S)
+        _precise_sleep_until(start_at - timedelta(seconds=WARM_BEFORE_S))
+        for c in clients:                       # mở sẵn kết nối ngay trước giờ gửi (kết nối nhàn rỗi lâu sẽ bị đóng)
+            if hasattr(c, "warm"):
+                c.warm()
+        _precise_sleep_until(start_at)
+        open_mono = time.monotonic() + max(0.0, (open_at - datetime.now(TZ)).total_seconds())
+    burst_end = open_mono + (BURST_AFTER_S if open_at is not None else 0)
+    deadline = open_mono + window
+    if on_start:
+        on_start()
+
+    def run(target, w):
+        sid, name, d = target
+        key = (sid, d)
+        while True:
+            kind = None
+            try:
+                w.register_shift(sid, d, store_id)
+                with lock:
+                    res.attempts += 1
+                    res.done.add(key); res.errors.pop(key, None); res.ok_at[key] = time.monotonic()
+                if on_ok:
+                    on_ok(sid, name, d)
+                return
+            except IposError as e:
+                kind = classify(str(e))
+                with lock:
+                    res.attempts += 1; res.errors[key] = str(e)
+            except requests.RequestException as e:   # mất mạng / timeout: thử lại, không làm chết cả lượt
+                kind = NETWORK
+                with lock:
+                    res.attempts += 1; res.errors[key] = f"lỗi mạng: {type(e).__name__}"
+            now = time.monotonic()
+            if kind == FATAL or now >= deadline:
+                return
+            if kind == BUSY:
+                delay = BUSY_RETRY_S
+            elif now < burst_end and kind != FULL:
+                delay = BURST_INTERVAL_S
+            else:
+                delay = interval
+            time.sleep(max(0.0, min(delay, deadline - now)))
+
+    if len(targets) == 1:
+        run(targets[0], clients[0])
+    else:
+        with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(targets))) as ex:
+            # nộp theo thứ tự đã chọn: quá MAX_WORKERS ca thì ca chọn trước được gửi trước
+            futs = [ex.submit(run, t, c) for t, c in zip(targets, clients)]
+            for f in futs:
+                f.result()
+    return res
 
 
 def _precise_sleep_until(target: datetime) -> None:

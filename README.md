@@ -62,12 +62,37 @@ Trình duyệt ──► FastAPI (web + API)
                              (quy tắc tuần: open_register + time_open_register) → hẹn job "fire"
                              trước giờ mở `lead_seconds` giây.
                          • fire (đúng giờ):
-                             1) đăng nhập sẵn
-                             2) chờ CHÍNH XÁC tới giây mở
-                             3) gọi API đăng ký cho từng ca trong lịch
-                             4) thử lại tới khi đủ ca hoặc hết `retry_window_seconds`
+                             1) đăng nhập sẵn (trước giờ mở `lead_seconds` giây)
+                             2) mở sẵn kết nối TLS cho từng ca (3s trước khi gửi)
+                             3) bắt đầu gửi từ 1s TRƯỚC giờ mở, MỖI CA MỘT LUỒNG (song song)
+                             4) thử lại theo loại lỗi tới khi đủ ca hoặc hết `retry_window_seconds`
                              5) ghi nhật ký + lập lịch cho chu kỳ kế tiếp
 ```
+
+### Chiến lược giành ca khi đông người (`grab` trong `app/scheduler.py`)
+
+Đo trên iPOS thật (12/2026):
+
+| Quan sát | Hệ quả cho chiến lược |
+|---|---|
+| iPOS có nhiều máy chủ, đồng hồ lệch nhau ~1s (header `Date` đi lùi liên tục) | Không thể canh đúng "giây mở" của iPOS. Tool **gửi dồn từ 1s trước giờ mở** (mỗi ca 200ms một lần, tới 3s sau giờ mở). Gửi sớm chỉ bị từ chối "Thời gian đăng kí…", không hại gì. |
+| Khoá theo (nhân viên, ca, ngày): cùng một ca gửi song song thì bị "Đang xử lý…", **khác ca** gửi song song thì đều được nhận | **Mỗi ca một luồng, mỗi ca chỉ một request đang bay.** 3 ca song song mất ~130ms, tuần tự mất ~600ms. |
+| Đăng ký lại ca đã có vẫn trả OK | Thử lại an toàn, không tạo bản ghi trùng. |
+| Hết chỗ (hoặc ca không mở cho ngày đó): "Ca làm việc đã đủ số lượng đăng ký." | Vẫn thử lại theo nhịp thường tới hết cửa sổ, vì người khác có thể huỷ. Không gửi dồn. |
+| Sai ca/cửa hàng: "Dữ liệu không hợp lệ…" | Dừng ca đó ngay, không thử lại vô ích. |
+| Mất mạng / timeout | Thử lại, không làm chết cả lượt (trước đây một lỗi mạng làm dừng hết). |
+
+Kết quả trên iPOS thật, 5 ca: tool cũ xong ca cuối sau **~1,24s**, tool mới nhận đủ 5 ca trong **144–357ms** sau giờ mở.
+Khi một tool khác cũng bắn đúng giờ mở, **ca đầu tiên có thể hoà** (do nhịp 200ms và độ trễ mạng). Lợi thế nằm ở
+các ca sau, nhờ gửi song song, và ở khả năng giành lại khi có người huỷ.
+Các hằng số `BURST_*`, `MAX_WORKERS` ở đầu phần "giành ca" trong `app/scheduler.py`.
+
+Kịch bản kiểm thử: `tests/test_contention.py` dựng iPOS giả có giờ mở, sức chứa, khoá theo ca, nhiều máy chủ
+lệch đồng hồ và lỗi mạng. Bộ này gồm:
+- giờ mở: gửi sớm, đồng hồ lệch, mở 0h Thứ 2;
+- hết slot: hết từ đầu, có người huỷ trong/sau cửa sổ, còn một phần;
+- lỗi: "Đang xử lý", lỗi mạng, sai ca, đăng ký lại;
+- tranh chỗ: 2 hoặc 4 người cùng dùng tool, đối đầu tool cũ gửi tuần tự, đối đầu người bấm tay, quá nhiều ca.
 
 **Giờ mở lấy từ đâu?** Không hard-code thứ hay giờ nào. App gọi
 `GET /work-schedule-config/get?store_id=...` của iPOS và đọc **quy tắc lặp hằng tuần** của cửa hàng:
@@ -327,7 +352,7 @@ Lưu ý:
 - Trạng thái mới kiểm chứng được `PENDING`. iPOS chỉ cho duyệt từ đầu tuần được đăng ký, nên các
   trạng thái khác hiển thị theo đúng tên iPOS trả về.
 - Chạy toàn bộ test (không cần mạng/DB): `python -m unittest discover -s tests -t . -v` hoặc từng nhóm
-  `tests.test_routes`, `tests.test_fire`, `tests.test_flash`, `tests.test_formparse`, `tests.test_overview`, `tests.test_stores`.
+  `tests.test_routes`, `tests.test_fire`, `tests.test_contention`, `tests.test_flash`, `tests.test_formparse`, `tests.test_overview`, `tests.test_stores`.
 
 ## 11. Tham chiếu API iPOS (đã kiểm chứng)
 

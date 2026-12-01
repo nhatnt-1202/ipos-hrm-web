@@ -78,6 +78,19 @@ class IposClient:
         info = body.get("account_info") or {}
         self.full_name = " ".join(x for x in [info.get("first_name"), info.get("last_name")] if x) or username
 
+    def clone(self) -> "IposClient":
+        """Bản sao dùng chung token nhưng có Session (kết nối) riêng: để mỗi luồng giành ca gửi song song."""
+        c = IposClient(self.timeout)
+        c.token, c.employee_id, c.company_id, c.full_name = self.token, self.employee_id, self.company_id, self.full_name
+        return c
+
+    def warm(self) -> None:
+        """Mở sẵn kết nối TLS tới iPOS (request nhẹ, bỏ qua lỗi) để lúc giờ mở không mất thời gian bắt tay."""
+        try:
+            self.s.head(f"{BASE_URL}/common/new-city", timeout=5)
+        except requests.RequestException:
+            pass
+
     # -- data --
     def working_store_ids(self) -> set[str] | None:
         """Các cửa hàng nhân viên ĐANG LÀM VIỆC (employee_info.store_working_id).
