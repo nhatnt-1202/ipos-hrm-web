@@ -131,9 +131,20 @@ def slots_for_week(cli: IposClient, start: date, my_employee_id: str | None, req
     }
 
 
-def registrations(rows: list[dict], requires_approval: bool = True) -> dict:
+def _owner_id(r: dict) -> str | None:
+    return r.get("employee_id") or (r.get("employee_data") or {}).get("id")
+
+
+def registrations(rows: list[dict], requires_approval: bool = True, my_employee_id: str | None = None) -> dict:
+    """Ca đã đăng ký của CHÍNH người dùng.
+
+    Với tài khoản Quản lý/Chủ quán, /work-schedule-register/list trả cả ca của nhân viên khác trong quán,
+    nên phải lọc theo employee_id; dòng không ghi người đăng ký thì coi là của mình (tài khoản nhân viên)."""
     items = []
     for r in rows:
+        owner = _owner_id(r)
+        if my_employee_id and owner and owner != my_employee_id:
+            continue
         try:
             d = date.fromisoformat(str(r.get("date")))
         except ValueError:
@@ -219,7 +230,7 @@ def build(cli: IposClient, cfg: dict, now: datetime) -> dict:
 
     return {"generated_at": _iso(now), "profile": profile(me, company), "window": win, "slots": slots,
             "week_plan": week_plan(cfg, win.get("next_open"), now),
-            "registrations": registrations(reg_rows, requires_approval), "notifications": notifications(notif_rows),
+            "registrations": registrations(reg_rows, requires_approval, cli.employee_id), "notifications": notifications(notif_rows),
             "settings": {"requires_approval": requires_approval,
                          "allow_register_now": bool(cfg.get("allow_register_now")),
                          "allow_this_week": bool(cfg.get("allow_this_week"))},

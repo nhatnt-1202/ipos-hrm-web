@@ -139,6 +139,25 @@ class Registrations(unittest.TestCase):
         self.assertEqual(item["weekday"], date(2026, 12, 7).weekday())            # 0 = Thứ 2
 
 
+class RegistrationsOnlyMine(unittest.TestCase):
+    """Quản lý/Chủ quán: iPOS trả cả ca của người khác -> chỉ giữ ca của chính mình."""
+    ROWS = [
+        {"date": "2026-12-07", "status": "PENDING", "employee_id": ME, "shift_data": {"name": "Cua toi"}},
+        {"date": "2026-12-07", "status": "PENDING", "employee_id": "nguoi-khac", "shift_data": {"name": "Cua nguoi khac"}},
+        {"date": "2026-12-08", "status": "APPROVED", "employee_data": {"id": ME}, "shift_data": {"name": "Cua toi 2"}},
+        {"date": "2026-12-08", "status": "APPROVED", "employee_data": {"id": "nguoi-khac"}, "shift_data": {"name": "Khac 2"}},
+        {"date": "2026-12-09", "status": "PENDING", "shift_data": {"name": "Khong ghi nguoi"}},
+    ]
+
+    def test_chi_giu_ca_cua_minh(self):
+        r = ov.registrations(self.ROWS, True, ME)
+        self.assertEqual([i["shift"] for i in r["items"]], ["Cua toi", "Cua toi 2", "Khong ghi nguoi"])
+        self.assertEqual(r["total"], 3)
+
+    def test_khong_biet_minh_la_ai_thi_giu_het(self):
+        self.assertEqual(ov.registrations(self.ROWS, True, None)["total"], 5)
+
+
 class Notifications(unittest.TestCase):
     def test_sap_xep_bo_html(self):
         rows = [{"title": f"T{i}", "content": "<b>Xin</b> chào", "created_at": 1796000000 + i, "is_read": i % 2, "type": "X"} for i in range(12)]
