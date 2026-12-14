@@ -120,9 +120,9 @@ class Fire(unittest.TestCase):
     def test_co_chay_duoc_giai_phong_ke_ca_khi_loi(self):
         self.use()
         with mock.patch.object(FakeIpos, "register_shift", side_effect=RuntimeError("boom")):
-            with self.assertRaises(RuntimeError):
-                S.fire(ACC, False, True)
+            S.fire(ACC, False, True)                             # lỗi bất ngờ: ghi nhật ký, không ném ra ngoài
         self.assertNotIn(ACC, S._running)
+        self.assertTrue(any(m.startswith("Lỗi hệ thống khi đăng ký: RuntimeError") for m in self.msgs("error")))
 
 
 if __name__ == "__main__":

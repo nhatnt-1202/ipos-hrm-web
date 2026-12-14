@@ -140,18 +140,49 @@ def target_dates(items: list[dict], target_week: str, ref: date | None = None) -
 
 
 # ---------- planner ----------
+PLAN_RETRY_S = 60   # planner lỗi (DB/iPOS chập chờn) -> thử lại sau ngần này giây, KHÔNG chờ chu kỳ 3 giờ
+
+
 def plan_all(catchup: bool = False) -> None:
     try:
         rows = db.enabled_configs()
     except Exception as e:  # noqa: BLE001
-        log.warning("plan_all: không đọc được DB: %s", e)
+        log.warning("plan_all: không đọc được DB: %s — thử lại sau %ds.", e, PLAN_RETRY_S)
+        _retry_later(plan_all, "planner-retry", catchup=catchup)
         return
     log.info("Planner: %d cấu hình đang bật.", len(rows))
     for row in rows:
         try:
             _plan_one(row, catchup=catchup)
         except Exception as e:  # noqa: BLE001
-            log.warning("plan cho %s lỗi: %s", row.get("hrm_username"), e)
+            log.warning("plan cho %s lỗi: %s — thử lại sau %ds.", row.get("hrm_username"), e, PLAN_RETRY_S)
+            _retry_later(_replan, f"plan-retry-{row['account_id']}", account_id=str(row["account_id"]),
+                         catchup=catchup)
+
+
+def _retry_later(func, job_id: str, **kwargs) -> None:
+    try:
+        sched().add_job(func, "date", run_date=datetime.now(TZ) + timedelta(seconds=PLAN_RETRY_S),
+                        kwargs=kwargs, id=job_id, replace_existing=True, misfire_grace_time=PLAN_RETRY_S)
+    except Exception:  # noqa: BLE001
+        log.exception("Không hẹn được lần thử lại %s", job_id)
+
+
+def _replan(account_id: str, fallback: dict | None = None, catchup: bool = False) -> None:
+    """Lập lịch lại 1 account (đọc cấu hình mới nhất; DB lỗi thì dùng `fallback`). Lỗi -> tự hẹn thử lại."""
+    try:
+        try:
+            row = _row_for(account_id)
+        except Exception:  # noqa: BLE001
+            if fallback is None:
+                raise
+            row = fallback
+        if row and row.get("enabled"):
+            _plan_one(row, catchup=catchup)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Lập lịch lại %s lỗi: %s — thử lại sau %ds.", account_id, e, PLAN_RETRY_S)
+        _retry_later(_replan, f"plan-retry-{account_id}", account_id=account_id, fallback=fallback,
+                     catchup=catchup)
 
 
 _running: set[str] = set()   # account đang trong job fire (tránh lập lịch chồng)
@@ -177,7 +208,8 @@ def _plan_one(row: dict, catchup: bool = False) -> None:
         return
     fire_at = open_dt - timedelta(seconds=int(row["lead_seconds"]))
     run_at = max(fire_at, now + timedelta(seconds=1))
-    sched().add_job(fire, "date", run_date=run_at, args=[account_id],
+    # snapshot: bản chụp cấu hình, chỉ dùng khi tới giờ bắn mà không đọc được DB (không để DB chập chờn làm lỡ ca)
+    sched().add_job(fire, "date", run_date=run_at, args=[account_id], kwargs={"snapshot": dict(row)},
                     id=f"fire-{account_id}", replace_existing=True,
                     misfire_grace_time=3600, coalesce=True)
     log.info("%s: hẹn bắn lúc %s (mở %s, theo %s).", row["hrm_username"], run_at, open_dt, src)
@@ -219,26 +251,58 @@ def _row_for(account_id: str) -> dict | None:
 
 
 # ---------- fire (canh tới giây) ----------
-def fire(account_id: str, wait: bool = True, now_mode: bool = False) -> None:
+def _log(account_id: str, status: str, message: str, target_date: str | None = None,
+         shift_id: str | None = None) -> None:
+    """Ghi nhật ký vào DB; DB lỗi thì vẫn để lại dấu vết ở log tiến trình (không làm hỏng lượt đăng ký)."""
+    try:
+        db.add_log(account_id, status, message, target_date, shift_id)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Không ghi được nhật ký vào DB (%s): [%s] %s %s %s", e, account_id, status, message,
+                    target_date or "")
+
+
+def fire(account_id: str, wait: bool = True, now_mode: bool = False, snapshot: dict | None = None) -> None:
     """Đăng ký theo cấu hình đã lưu.
 
     now_mode=True ("Đăng ký ngay"): không chờ giờ mở, không cần đang bật tự động, chỉ thử MỘT lượt
-    (iPOS từ chối thì báo ngay, không lặp lại vô ích)."""
+    (iPOS từ chối thì báo ngay, không lặp lại vô ích).
+    snapshot: cấu hình chụp lúc lập lịch, dùng khi tới giờ mà không đọc được DB."""
+    row = None
+    failed = False
     _running.add(account_id)
     try:
-        row = _do_fire(account_id, wait, now_mode)
+        row = _do_fire(account_id, wait, now_mode, snapshot)
+    except Exception as e:  # noqa: BLE001  - lỗi bất ngờ không được làm mất lịch các tuần sau
+        failed = True
+        log.exception("fire %s lỗi", account_id)
+        detail = (str(e).splitlines() or [""])[0][:200]
+        _log(account_id, "error", f"Lỗi hệ thống khi đăng ký: {type(e).__name__} {detail}".rstrip())
     finally:
         _running.discard(account_id)
     # lập lịch cho lần mở kế tiếp (sau khi bỏ cờ _running) - chỉ khi đang bật tự động
-    if row and row.get("enabled"):
+    if failed:
+        _replan(account_id, fallback=None if now_mode else snapshot)
+    elif row and row.get("enabled"):
         try:
             _plan_one(row)
-        except Exception:  # noqa: BLE001
-            log.exception("Không lập lịch được lần mở kế tiếp")
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không lập lịch được lần mở kế tiếp (%s) — thử lại sau %ds.", e, PLAN_RETRY_S)
+            _retry_later(_replan, f"plan-retry-{account_id}", account_id=account_id, fallback=row)
 
 
-def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False) -> dict | None:
-    row = _row_any(account_id) if now_mode else _row_for(account_id)
+def _load_row(account_id: str, now_mode: bool, snapshot: dict | None) -> dict | None:
+    try:
+        return _row_any(account_id) if now_mode else _row_for(account_id)
+    except Exception as e:  # noqa: BLE001
+        if now_mode or snapshot is None:
+            raise
+        log.warning("fire %s: không đọc được DB (%s) — dùng cấu hình đã chụp lúc lập lịch.", account_id, e)
+        return snapshot
+
+
+def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False,
+             snapshot: dict | None = None) -> dict | None:
+    row = _load_row(account_id, now_mode, snapshot)
     if now_mode:
         wait = False
     if not row:
@@ -249,13 +313,13 @@ def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False) -> dict
         cli = IposClient()
         cli.login(user, decrypt(row["hrm_password_enc"]))
     except IposError as e:
-        db.add_log(account_id, "error", f"Đăng nhập lỗi: {e}")
+        _log(account_id, "error", f"Đăng nhập lỗi: {e}")
         return row
 
     store_id = row["store_id"]
     items = row["items"] if isinstance(row["items"], list) else []
     if not items:
-        db.add_log(account_id, "info", "Không có ca nào trong lịch.")
+        _log(account_id, "info", "Không có ca nào trong lịch.")
         return row
 
     open_dt = None
@@ -267,14 +331,14 @@ def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False) -> dict
     # từ 23:59:59 Chủ nhật thì "tuần kế tiếp" vẫn phải tính từ Thứ 2.
     targets = target_dates(items, effective_target_week(row), open_dt.date() if open_dt else None)
     if not targets:
-        db.add_log(account_id, "info", "Không có ca nào trong lịch.")
+        _log(account_id, "info", "Không có ca nào trong lịch.")
         return row
 
     def on_start():
-        db.add_log(account_id, "info", f"Bắt đầu đăng ký {len(targets)} ca lúc {datetime.now(TZ):%H:%M:%S}.")
+        _log(account_id, "info", f"Bắt đầu đăng ký {len(targets)} ca lúc {datetime.now(TZ):%H:%M:%S}.")
 
     def on_ok(sid, name, d):
-        db.add_log(account_id, "ok", f"Đăng ký OK: {name or sid}", d, sid)
+        _log(account_id, "ok", f"Đăng ký OK: {name or sid}", d, sid)
 
     res = grab(cli, store_id, targets, open_at=open_dt,
                window=0 if now_mode else int(row["retry_window_seconds"]),   # ngay: đúng một lượt
@@ -282,9 +346,9 @@ def _do_fire(account_id: str, wait: bool = True, now_mode: bool = False) -> dict
 
     for sid, name, d in targets:
         if (sid, d) not in res.done:
-            db.add_log(account_id, "error",
-                       f"Thất bại: {name or sid} ({res.errors.get((sid, d), 'hết thời gian')})", d, sid)
-    db.add_log(account_id, "info", f"Xong: {len(res.done)}/{len(targets)} ca.")
+            _log(account_id, "error",
+                 f"Thất bại: {name or sid} ({res.errors.get((sid, d), 'hết thời gian')})", d, sid)
+    _log(account_id, "info", f"Xong: {len(res.done)}/{len(targets)} ca.")
     return row
 
 

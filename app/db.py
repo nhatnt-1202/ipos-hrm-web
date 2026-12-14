@@ -29,8 +29,12 @@ def pool() -> ConnectionPool:
     if _pool is None:
         if not DATABASE_URL:
             raise RuntimeError("Thiếu DATABASE_URL.")
+        # check: kiểm tra kết nối mỗi lần lấy ra. Neon (serverless) tắt compute khi rảnh và cắt kết nối SSL
+        # đang nhàn rỗi; không kiểm tra thì job chạy thưa (planner 3 giờ/lần, job bắn ca) luôn nhận đúng kết nối
+        # đã chết -> "SSL connection has been closed unexpectedly" (đã xảy ra thật 12/2026, lỡ giờ mở đăng ký).
         _pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=5,
-                               kwargs={"row_factory": dict_row}, configure=_configure)
+                               kwargs={"row_factory": dict_row}, configure=_configure,
+                               check=ConnectionPool.check_connection, open=True)
     return _pool
 
 
@@ -87,6 +91,18 @@ def init_schema(retries: int = 10, delay: float = 2.0) -> None:
 
 
 def q(sql: str, params: tuple = (), *, one: bool = False, write: bool = False):
+    # Thử lại 1 lần nếu kết nối bị cắt giữa chừng (lọt qua bước check của pool). Kết nối hỏng được pool tự bỏ
+    # khi trả về, lần sau lấy kết nối mới. Câu lệnh ghi là upsert/update (chạy lại an toàn) hoặc thêm 1 dòng nhật ký (trùng cũng vô hại).
+    for attempt in (1, 2):
+        try:
+            return _q_once(sql, params, one=one, write=write)
+        except psycopg.OperationalError as e:
+            if attempt == 2:
+                raise
+            log.warning("DB: kết nối lỗi (%s) — thử lại với kết nối mới.", str(e).splitlines()[0][:120])
+
+
+def _q_once(sql: str, params: tuple, *, one: bool, write: bool):
     with pool().connection() as conn:
         with conn.cursor() as cur:
             cur.execute(sql, params)
